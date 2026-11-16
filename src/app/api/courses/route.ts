@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { getCachedCurriculum } from "@/lib/curriculum-cache";
 
 const LANGUAGE_COURSES = [
   {
@@ -62,15 +63,11 @@ const LANGUAGE_COURSES = [
 
 export async function GET() {
   try {
-    // Update existing course instructor DB entries to Codenthra AI
-    await db.course.updateMany({
-      data: { instructor: "Codenthra AI" }
-    });
-
-    let courses = await db.course.findMany({
-      orderBy: { createdAt: "desc" },
-      include: { chapters: true },
-    });
+    const courses = await getCachedCurriculum("public_courses_catalog", async () => {
+      let courses = await db.course.findMany({
+        orderBy: { createdAt: "desc" },
+        include: { chapters: true },
+      });
 
     // Re-seed C, C++, Python, Java catalog if empty, outdated, or chapters are missing
    const pythonCourse = courses.find(
@@ -788,6 +785,9 @@ if (
         include: { chapters: true },
       });
     }
+
+    return courses;
+  }, 60000);
 
     return NextResponse.json({ success: true, courses });
   } catch (error) {

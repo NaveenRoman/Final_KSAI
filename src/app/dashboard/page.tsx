@@ -5,6 +5,7 @@ import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { normalizeUserRole, getRoleDashboardPath } from "@/lib/roles";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
+import DashboardLoading from "./loading";
 import { handleUserLogout } from "@/lib/auth-logout";
 import {
   BookOpen, Star, Sparkles, Trophy, Settings, LogOut, ChevronLeft, ChevronRight,
@@ -458,12 +459,7 @@ export default function DashboardPage() {
   const notifications = computedNotifications;
 
   if (loading) {
-    return (
-      <div className="h-screen bg-[#F8FAFC] text-slate-800 flex items-center justify-center flex-col space-y-4">
-        <div className="w-10 h-10 rounded-full border-4 border-slate-200 border-t-[#4F46E5] animate-spin" />
-        <div className="text-slate-600 text-sm font-mono font-bold">Loading dashboard...</div>
-      </div>
-    );
+    return <DashboardLoading />;
   }
 
   if (error) {

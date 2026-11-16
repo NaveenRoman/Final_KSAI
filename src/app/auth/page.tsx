@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { BackgroundParticles } from "@/components/canvas/BackgroundParticles";
 import { AuthSceneCanvas } from "@/components/auth/AuthSceneCanvas";
 import { AuthGlassCard } from "@/components/auth/AuthGlassCard";
@@ -52,13 +53,13 @@ export default function AuthPage() {
 
       {/* Top Floating Back Link */}
       <div className="absolute top-4 left-4 sm:top-6 sm:left-6 z-30">
-        <a
+        <Link
           href="/"
           className="inline-flex items-center gap-2 px-3.5 py-2 sm:px-4 sm:py-2 min-h-[38px] rounded-full glass-panel border border-white/10 text-xs font-semibold text-slate-300 hover:text-white hover:border-cyan-400 transition-all shadow-lg"
         >
           <ArrowLeft size={14} />
           <span>Back to Homepage</span>
-        </a>
+        </Link>
       </div>
 
       {/* Main Responsive Layout */}
@@ -98,7 +99,7 @@ export default function AuthPage() {
                   <span>Logged in as: {authUser.email}</span>
                 </div>
 
-                <a
+                <Link
                   href={redirectPath}
                   className="inline-block px-8 py-3.5 rounded-full text-sm font-bold text-white bg-gradient-to-r from-emerald-500 to-cyan-500 glow-btn"
                 >
@@ -113,7 +114,7 @@ export default function AuthPage() {
                     : redirectPath === "/courses/catalog"
                     ? "Explore Available Courses →"
                     : "Enter Student Dashboard →"}
-                </a>
+                </Link>
               </motion.div>
             )}
           </AnimatePresence>

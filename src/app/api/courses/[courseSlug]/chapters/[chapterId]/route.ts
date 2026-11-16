@@ -6,6 +6,7 @@ import { parseSessionToken } from "@/lib/auth-cookie";
 import { getAuthoritativeProgression } from "@/lib/progression";
 import { getChapterUnlockStatus } from "@/lib/adaptive/unlock-service";
 import { loadChapterMarkdown } from "@/lib/course-content-loader";
+import { getCachedCurriculum } from "@/lib/curriculum-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -43,10 +44,21 @@ export async function GET(
       return NextResponse.json({ error: "Not authenticated" }, { status: 401 });
     }
 
-    // Find course by slug
-    let course = await db.course.findFirst({
-      where: { language: courseSlug.toLowerCase() },
-    });
+    // Find course and its chapters using in-memory curriculum cache
+    let course = await getCachedCurriculum(
+      `course_with_chapters_${courseSlug.toLowerCase()}`,
+      async () => {
+        return db.course.findFirst({
+          where: { language: courseSlug.toLowerCase() },
+          include: {
+            chapters: {
+              orderBy: { orderNumber: "asc" },
+            },
+          },
+        });
+      },
+      60000
+    );
 
     if (!course) {
       // Trigger course re-seeding via internal API endpoint if missing
@@ -55,6 +67,11 @@ export async function GET(
         await fetch(`${reqUrl.origin}/api/courses`, { cache: "no-store" });
         course = await db.course.findFirst({
           where: { language: courseSlug.toLowerCase() },
+          include: {
+            chapters: {
+              orderBy: { orderNumber: "asc" },
+            },
+          },
         });
       } catch (e) {
         console.error("Auto-seed trigger error:", e);
@@ -65,11 +82,8 @@ export async function GET(
       return NextResponse.json({ error: "Course not found" }, { status: 404 });
     }
 
-    // Fetch all chapters in this course
-    const chapters = await db.chapter.findMany({
-      where: { courseId: course.id },
-      orderBy: { orderNumber: "asc" },
-    });
+    // Chapters from course
+    const chapters = course.chapters || [];
 
     const cleanChapterId = chapterId.replace(/\/+$/, "").trim();
     const parsed = parseInt(cleanChapterId.replace(/[^0-9]/g, ""), 10);
@@ -86,28 +100,26 @@ export async function GET(
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
 
-    // Check if user is enrolled
-    const enrollment = await db.enrollment.findFirst({
-      where: {
+    // Parallelize enrollment check, progresses lookup, and unlock verification
+    const [enrollment, progresses, unlockStatus] = await Promise.all([
+      db.enrollment.findFirst({
+        where: {
+          userId: user.id,
+          courseId: course.id,
+        },
+      }),
+      db.chapterProgress.findMany({
+        where: {
+          userId: user.id,
+          chapterId: { in: chapters.map((c: { id: string }) => c.id) },
+        },
+      }),
+      getChapterUnlockStatus({
         userId: user.id,
-        courseId: course.id,
-      },
-    });
-
-    // Fetch user progresses
-    const progresses = await db.chapterProgress.findMany({
-      where: {
-        userId: user.id,
-        chapterId: { in: chapters.map((c: { id: string }) => c.id) },
-      },
-    });
-
-    // Authoritative sequential chapter unlock verification
-    const unlockStatus = await getChapterUnlockStatus({
-      userId: user.id,
-      courseSlug,
-      chapterOrderOrId: currentChapter.orderNumber,
-    });
+        courseSlug,
+        chapterOrderOrId: currentChapter.orderNumber,
+      }),
+    ]);
 
     if (!unlockStatus.isUnlocked) {
       return NextResponse.json(
@@ -169,6 +181,14 @@ export async function GET(
       currentChapter.orderNumber
     );
 
+    // Extract quiz questions if configured directly on the chapter
+    let quizQuestions: any[] = [];
+    if (currentChapter.quizData && currentChapter.quizData !== "[]") {
+      try {
+        quizQuestions = JSON.parse(currentChapter.quizData);
+      } catch {}
+    }
+
     return NextResponse.json({
       success: true,
       courseTitle: course.title,
@@ -177,6 +197,8 @@ export async function GET(
       coursePrice: course.price,
       isEnrolled: !!enrollment,
       userEmail: user.email,
+      hasQuiz: quizQuestions.length > 0,
+      quizQuestions,
       currentChapter: {
         id: currentChapter.id,
         title: currentChapter.title,

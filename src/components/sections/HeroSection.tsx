@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import Link from "next/link";
 import { motion } from "framer-motion";
 import { HeroCoreCanvas } from "../canvas/HeroCoreCanvas";
 import { Sparkles, Play, ArrowRight, ShieldCheck } from "lucide-react";
@@ -52,13 +53,13 @@ export function HeroSection() {
 
           {/* Buttons */}
           <div className="flex flex-wrap items-center gap-3.5 pt-2">
-            <a
+            <Link
               href="/auth"
               className="px-7 py-4 rounded-full text-base font-bold text-white bg-gradient-to-r from-blue-600 via-purple-600 to-cyan-500 glow-btn flex items-center gap-2.5 group shadow-xl shadow-cyan-500/25 border border-cyan-400/40 hover:scale-105 transition-all"
             >
               <span>Get Started Free</span>
               <ArrowRight size={17} className="group-hover:translate-x-1.5 transition-transform" />
-            </a>
+            </Link>
 
             <a
               href="#demo"

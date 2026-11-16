@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import { useEditorTheme } from "./EditorTheme";
 import Image from "next/image";
 import LanguageDropdown from "./LanguageDropdown";
@@ -91,7 +92,7 @@ export default function EditorNavbar() {
             </p>
           </div>
 
-          <a
+          <Link
             href="/dashboard"
             className={`min-h-[44px] min-w-[44px] px-2.5 sm:px-3 py-2 sm:py-1.5 rounded-xl border text-xs font-bold transition flex items-center justify-center gap-1.5 shrink-0 touch-manipulation cursor-pointer ${
               darkMode
@@ -102,7 +103,7 @@ export default function EditorNavbar() {
           >
             <ArrowLeft size={15} />
             <span className="hidden sm:inline">Dashboard</span>
-          </a>
+          </Link>
         </div>
 
         {/* Right */}

@@ -1192,34 +1192,29 @@ const saveLessonProgress = async (
       setChapters(chapterData.chapters);
       setProgresses(chapterData.progresses);
 
-      // Check recap completion status
+      // Check recap completion status directly from authoritative chapter response
       if (typeof chapterData.chapterRecapCompleted === "boolean") {
         setChapterRecapDone(chapterData.chapterRecapCompleted);
-      } else {
-        try {
-          const recapRes = await fetch(
-            `/api/adaptive/chapter-unlock?course=${courseSlug}&chapterId=${chapterOrder}`
-          );
-          if (recapRes.ok) {
-            const recapJson = await safeJson(recapRes);
-            if (recapJson?.requirements?.chapterRecapCompleted) {
-              setChapterRecapDone(true);
-            }
-          }
-        } catch {}
+      } else if (chapterData.requirements?.chapterRecapCompleted) {
+        setChapterRecapDone(true);
       }
 
-      // 2. Fetch Quiz Questions to check if a quiz exists
-      try {
-        const quizRes = await fetch(`/api/courses/${courseSlug}/chapters/${chapterOrder}/quiz`);
-        if (quizRes.ok) {
-          const quizData = await safeJson(quizRes);
-          if (quizData?.success) {
-            setQuizQuestions(quizData.questions || []);
+      // 2. Set Quiz Questions directly from authoritative chapter response (eliminates 1.7s secondary fetch)
+      if (Array.isArray(chapterData.quizQuestions) && chapterData.quizQuestions.length > 0) {
+        setQuizQuestions(chapterData.quizQuestions);
+      } else {
+        // Graceful fallback fetch only if not preloaded
+        try {
+          const quizRes = await fetch(`/api/courses/${courseSlug}/chapters/${chapterOrder}/quiz`);
+          if (quizRes.ok) {
+            const quizData = await safeJson(quizRes);
+            if (quizData?.success) {
+              setQuizQuestions(quizData.questions || []);
+            }
           }
+        } catch (quizErr) {
+          console.warn("Quiz load notice:", quizErr);
         }
-      } catch (quizErr) {
-        console.warn("Quiz load notice:", quizErr);
       }
     } catch (e) {
       console.error(e);
@@ -2402,9 +2397,33 @@ const startMentorListening = () => {
           </div>
 
           {loading ? (
-            <div className="flex flex-col items-center justify-center py-20 space-y-4">
-              <div className="w-12 h-12 rounded-full border-4 border-blue-500/20 border-t-blue-600 animate-spin" />
-              <div className="text-slate-400 text-sm font-mono">Initializing Learning Chapter...</div>
+            <div className="space-y-6 max-w-5xl mx-auto w-full py-4 animate-pulse">
+              {/* Top Banner Skeleton */}
+              <div className="p-6 rounded-3xl bg-white border border-slate-200/80 shadow-2xs space-y-4">
+                <div className="flex items-center justify-between">
+                  <div className="h-4 w-32 bg-slate-200 rounded-full" />
+                  <div className="h-6 w-24 bg-blue-100 rounded-full" />
+                </div>
+                <div className="space-y-2">
+                  <div className="h-7 w-2/3 bg-slate-200 rounded-xl" />
+                  <div className="h-4 w-1/2 bg-slate-100 rounded-lg" />
+                </div>
+              </div>
+
+              {/* Learning Content Skeleton */}
+              <div className="p-8 rounded-3xl bg-white border border-slate-200/80 shadow-2xs space-y-5">
+                <div className="h-5 w-48 bg-slate-200 rounded-lg" />
+                <div className="space-y-3">
+                  <div className="h-4 w-full bg-slate-100 rounded" />
+                  <div className="h-4 w-11/12 bg-slate-100 rounded" />
+                  <div className="h-4 w-4/5 bg-slate-100 rounded" />
+                </div>
+                <div className="h-28 w-full bg-slate-50 rounded-2xl border border-slate-100 p-4" />
+                <div className="flex justify-between items-center pt-4">
+                  <div className="h-10 w-28 bg-slate-100 rounded-xl" />
+                  <div className="h-10 w-40 bg-blue-100 rounded-xl" />
+                </div>
+              </div>
             </div>
           ) : lockedInfo ? (
             <LockedChapterCard

@@ -358,9 +358,17 @@ export function LeftSidebar({
 
           const isLocked = (item.id === "Resume Builder" || item.id === "Interview Prep") && !isPro;
 
+          const targetPath = SIDEBAR_ROUTES[item.id] || SIDEBAR_ROUTES[item.label];
+
           return (
             <button
               key={item.id}
+              onMouseEnter={() => {
+                if (targetPath) router.prefetch(targetPath);
+              }}
+              onFocus={() => {
+                if (targetPath) router.prefetch(targetPath);
+              }}
               onClick={() => {
                 if (typeof onTabChange === "function") {
                   try {
@@ -377,7 +385,6 @@ export function LeftSidebar({
                   }
                 }
 
-                const targetPath = SIDEBAR_ROUTES[item.id] || SIDEBAR_ROUTES[item.label];
                 if (targetPath) {
                   router.push(targetPath);
                 }
@@ -534,6 +541,8 @@ export function LeftSidebar({
         {/* 1. Dashboard */}
         <button
           type="button"
+          onMouseEnter={() => router.prefetch("/dashboard")}
+          onTouchStart={() => router.prefetch("/dashboard")}
           onClick={() => {
             closeMobileDrawer();
             router.push("/dashboard");
@@ -549,6 +558,8 @@ export function LeftSidebar({
         {/* 2. Courses */}
         <button
           type="button"
+          onMouseEnter={() => router.prefetch("/courses")}
+          onTouchStart={() => router.prefetch("/courses")}
           onClick={() => {
             closeMobileDrawer();
             router.push("/courses");
@@ -564,6 +575,8 @@ export function LeftSidebar({
         {/* 3. AI Mentor */}
         <button
           type="button"
+          onMouseEnter={() => router.prefetch("/codexai")}
+          onTouchStart={() => router.prefetch("/codexai")}
           onClick={() => {
             closeMobileDrawer();
             router.push("/codexai");

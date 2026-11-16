@@ -2,24 +2,14 @@ import { NextResponse } from "next/server";
 import { cookies, headers } from "next/headers";
 import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
-import { parseSessionToken } from "@/lib/auth-cookie";
 import { calculateUserStreak } from "@/lib/streak-service";
 import { calculateLevelFromLifetimeXp } from "@/lib/xp-config";
+import { getCachedCurriculum } from "@/lib/curriculum-cache";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const cookieStore = await cookies();
-    const sessionTokenRaw =
-      cookieStore.get("better-auth.session_token")?.value ||
-      cookieStore.get("__Secure-better-auth.session_token")?.value ||
-      cookieStore.get("better-auth.session-token")?.value ||
-      cookieStore.get("__Secure-better-auth.session-token")?.value ||
-      cookieStore.get("sessionToken")?.value ||
-      cookieStore.get("session_token")?.value ||
-      cookieStore.get("ksai_session")?.value;
-
     // 1. Single source of truth: Better Auth cryptographic session resolution
     const session = await auth.api.getSession({
       headers: await headers(),
@@ -39,54 +29,124 @@ export async function GET() {
       return NextResponse.json({ success: false, error: "User not found" }, { status: 404 });
     }
 
-    // --- Dynamic Computations ---
-
-    // A. Course Enrollments & New Enrollments this month
+    // --- Dynamic Computations with Parallelized Query Execution ---
     const now = new Date();
     const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    
-    const enrollments = await db.enrollment.findMany({
-      where: { userId: user.id },
-      include: { 
-        course: { 
-          include: { 
-            chapters: true 
-          } 
-        } 
-      },
-      orderBy: { createdAt: "desc" },
-    });
 
+    const dayOfWeek = now.getDay();
+    const diffToMonday = now.getDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1);
+    const mondayDate = new Date(now);
+    mondayDate.setDate(diffToMonday);
+    mondayDate.setHours(0, 0, 0, 0);
+
+    const currentMonday = new Date(mondayDate);
+    const startOfGrid = new Date(currentMonday);
+    startOfGrid.setDate(startOfGrid.getDate() - 77); // 12 weeks = 84 days grid
+
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+
+    const endOfDay = new Date();
+    endOfDay.setHours(23, 59, 59, 999);
+
+    // Parallelize all independent DB operations in a single roundtrip batch
+    const [
+      enrollments,
+      allUserProgresses,
+      streak,
+      rawWeeklyGoal,
+      activityLogs,
+      allCourses,
+      rawNotifications,
+      todayLearningEvents
+    ] = await Promise.all([
+      // 1. Course Enrollments with course & ordered chapters
+      db.enrollment.findMany({
+        where: { userId: user.id },
+        include: {
+          course: {
+            include: {
+              chapters: {
+                orderBy: { orderNumber: "asc" }
+              }
+            }
+          }
+        },
+        orderBy: { createdAt: "desc" }
+      }),
+
+      // 2. All user chapter progresses in a single query (eliminates 4+ redundant findMany calls)
+      db.chapterProgress.findMany({
+        where: { userId: user.id },
+        orderBy: { updatedAt: "desc" }
+      }),
+
+      // 3. User Streak
+      calculateUserStreak(user.id),
+
+      // 4. Weekly Goal
+      db.weeklyGoal.findFirst({
+        where: { userId: user.id },
+        orderBy: { createdAt: "desc" }
+      }),
+
+      // 5. Activity logs spanning the full 12-week heatmap window (contains this week's activities too)
+      db.activityLog.findMany({
+        where: {
+          userId: user.id,
+          createdAt: { gte: startOfGrid }
+        },
+        orderBy: { createdAt: "asc" }
+      }),
+
+      // 6. All courses catalog (served from in-memory curriculum cache with 60s TTL)
+      getCachedCurriculum("public_courses_catalog", async () => {
+        return db.course.findMany({
+          orderBy: { createdAt: "desc" },
+          include: { chapters: { orderBy: { orderNumber: "asc" } } }
+        });
+      }, 60000),
+
+      // 7. Recent notifications (derived unread and display list from single query)
+      db.notification.findMany({
+        where: { userId: user.id },
+        orderBy: { createdAt: "desc" },
+        take: 20
+      }),
+
+      // 8. Today's learning events for daily recap
+      db.learningEvent.findMany({
+        where: {
+          userId: user.id,
+          createdAt: {
+            gte: startOfDay,
+            lte: endOfDay
+          }
+        },
+        orderBy: { createdAt: "asc" }
+      })
+    ]);
+
+    // A. Course Enrollments & New Enrollments this month
     const coursesCount = enrollments.length;
     const newThisMonth = enrollments.filter(e => new Date(e.createdAt) >= startOfMonth).length;
 
-    // B. Chapters Completed
+    // B. Chapters Completed & Total Chapters
     const totalChaptersCount = enrollments.reduce((sum, e) => sum + (e.course?.chapters?.length || 0), 0);
-    
-    const completedProgresses = await db.chapterProgress.findMany({
-      where: {
-        userId: user.id,
-        isCompleted: true,
-        chapterId: {
-          in: enrollments.flatMap(e => (e.course?.chapters || []).map(ch => ch.id))
-        }
-      }
-    });
-    
+    const enrolledChapterIds = new Set(enrollments.flatMap(e => (e.course?.chapters || []).map(ch => ch.id)));
+
+    const completedProgresses = allUserProgresses.filter(
+      p => p.isCompleted && enrolledChapterIds.has(p.chapterId)
+    );
     const completedChaptersCount = completedProgresses.length;
-    const chaptersPercentage = totalChaptersCount > 0 
-      ? Math.round((completedChaptersCount / totalChaptersCount) * 100) 
+    const chaptersPercentage = totalChaptersCount > 0
+      ? Math.round((completedChaptersCount / totalChaptersCount) * 100)
       : 0;
 
-    // C. Quiz Accuracy & Quiz Improvement
-    const progressesWithQuiz = await db.chapterProgress.findMany({
-      where: {
-        userId: user.id,
-        quizScore: { gt: 0 }
-      },
-      orderBy: { updatedAt: "asc" },
-      select: { quizScore: true }
-    });
+    // C. Quiz Accuracy & Quiz Improvement (in memory from allUserProgresses)
+    const progressesWithQuiz = allUserProgresses
+      .filter(p => typeof p.quizScore === "number" && p.quizScore > 0)
+      .sort((a, b) => new Date(a.updatedAt).getTime() - new Date(b.updatedAt).getTime());
 
     const quizScoresList = progressesWithQuiz.map(p => p.quizScore);
     const quizAccuracy = quizScoresList.length > 0
@@ -103,44 +163,32 @@ export async function GET() {
       quizImprovement = Math.max(0, Math.round(avg2 - avg1));
     }
 
-    // D. Learning Streak (Single source of truth via calculateUserStreak)
-    const streak = await calculateUserStreak(user.id);
-
     // E. Enrolled In-Progress Courses List (Continue Learning Carousels)
-    const continueLearningCourses = [];
-    const courseProgresses = await db.chapterProgress.findMany({
-      where: { userId: user.id },
-      orderBy: { updatedAt: "desc" }
-    });
+    // Pre-index progresses by chapterId for O(1) lookup
+    const progressByChapterId = new Map(allUserProgresses.map(p => [p.chapterId, p]));
 
+    const continueLearningCourses = [];
     for (const enroll of enrollments) {
       if (!enroll.course) continue;
 
-      const courseChapters = await db.chapter.findMany({
-        where: { courseId: enroll.courseId },
-        orderBy: { orderNumber: "asc" }
-      });
+      const courseChapters = enroll.course.chapters || [];
+      const courseChapterProgresses = courseChapters
+        .map(ch => progressByChapterId.get(ch.id))
+        .filter(Boolean);
 
-      const courseChapterProgresses = await db.chapterProgress.findMany({
-        where: {
-          userId: user.id,
-          chapterId: { in: courseChapters.map(ch => ch.id) }
-        }
-      });
-
-      const completedChapters = courseChapterProgresses.filter(p => p.isCompleted);
+      const completedChapters = courseChapterProgresses.filter(p => p?.isCompleted);
       const progressPercent = courseChapters.length > 0
         ? Math.round((completedChapters.length / courseChapters.length) * 100)
         : 0;
 
       const incompleteChapters = courseChapters.filter(
-        ch => !courseChapterProgresses.some(p => p.chapterId === ch.id && p.isCompleted)
+        ch => !progressByChapterId.get(ch.id)?.isCompleted
       );
 
-      const currentChapter = incompleteChapters.length > 0 
-        ? incompleteChapters[0] 
+      const currentChapter = incompleteChapters.length > 0
+        ? incompleteChapters[0]
         : (courseChapters.length > 0 ? courseChapters[courseChapters.length - 1] : null);
-        
+
       const nextChapter = incompleteChapters.length > 1 ? incompleteChapters[1] : null;
 
       continueLearningCourses.push({
@@ -164,7 +212,7 @@ export async function GET() {
     }
 
     // F. Learning Progress Donut Data
-    const inProgressChaptersCount = courseProgresses.filter(p => !p.isCompleted).length;
+    const inProgressChaptersCount = allUserProgresses.filter(p => !p.isCompleted).length;
     const remainingChaptersCount = Math.max(0, totalChaptersCount - completedChaptersCount - inProgressChaptersCount);
 
     const overallProgressPercent = totalChaptersCount > 0
@@ -182,17 +230,7 @@ export async function GET() {
     };
 
     // G. This Week's Goals & Targets
-    const today = new Date();
-    const dayOfWeek = today.getDay(); 
-    const diffToMonday = today.getDate() - dayOfWeek + (dayOfWeek === 0 ? -6 : 1);
-    const mondayDate = new Date(today.setDate(diffToMonday));
-    mondayDate.setHours(0, 0, 0, 0);
-
-    let weeklyGoal = await db.weeklyGoal.findFirst({
-      where: { userId: user.id },
-      orderBy: { createdAt: "desc" }
-    });
-
+    let weeklyGoal = rawWeeklyGoal;
     if (!weeklyGoal) {
       try {
         weeklyGoal = await db.weeklyGoal.create({
@@ -208,15 +246,10 @@ export async function GET() {
       }
     }
 
-    const thisWeeksActivities = await db.activityLog.findMany({
-      where: {
-        userId: user.id,
-        createdAt: { gte: mondayDate }
-      }
-    });
-
+    // Filter this week's activities in memory from the preloaded activityLogs
+    const thisWeeksActivities = activityLogs.filter(a => new Date(a.createdAt) >= mondayDate);
     const chaptersCompletedThisWeek = thisWeeksActivities.filter(a => a.actionType === "CHAPTER_COMPLETE").length;
-    
+
     let quizQuestionsSolvedThisWeek = 0;
     for (const act of thisWeeksActivities) {
       if (act.actionType === "QUIZ_SUBMIT") {
@@ -250,25 +283,18 @@ export async function GET() {
       }
     };
 
-    // H. LeetCode-style Coding Activity Heatmap (past 12 weeks Mon-Sun)
-    const currentMonday = new Date(mondayDate);
-    const startOfGrid = new Date(currentMonday);
-    startOfGrid.setDate(startOfGrid.getDate() - 77); // 12 weeks = 84 days grid
+    // H. Coding Activity Heatmap (past 12 weeks Mon-Sun)
+    const targetActionTypes = new Set([
+      "CHAPTER_COMPLETE", "QUIZ_SUBMIT", "CHALLENGE_SUBMIT", "AI_CHAT",
+      "EDITOR_RUN", "EDITOR_EXECUTE", "EDITOR_SUBMIT", "PRACTICE_SUBMIT"
+    ]);
 
     const editorActivityCounts: { [dateStr: string]: number } = {};
-    const editorLogs = await db.activityLog.findMany({
-      where: {
-        userId: user.id,
-        createdAt: { gte: startOfGrid },
-        actionType: {
-          in: ["CHAPTER_COMPLETE", "QUIZ_SUBMIT", "CHALLENGE_SUBMIT", "AI_CHAT", "EDITOR_RUN", "EDITOR_EXECUTE", "EDITOR_SUBMIT", "PRACTICE_SUBMIT"]
-        }
+    for (const log of activityLogs) {
+      if (targetActionTypes.has(log.actionType)) {
+        const dateStr = new Date(log.createdAt).toISOString().split("T")[0];
+        editorActivityCounts[dateStr] = (editorActivityCounts[dateStr] || 0) + 1;
       }
-    });
-
-    for (const log of editorLogs) {
-      const dateStr = new Date(log.createdAt).toISOString().split("T")[0];
-      editorActivityCounts[dateStr] = (editorActivityCounts[dateStr] || 0) + 1;
     }
 
     const heatmapData = [];
@@ -279,7 +305,7 @@ export async function GET() {
         targetDate.setDate(targetDate.getDate() + (w * 7) + d);
         const dateStr = targetDate.toISOString().split("T")[0];
         const count = editorActivityCounts[dateStr] || 0;
-        
+
         let intensity = 0;
         if (count > 0) {
           if (count <= 2) intensity = 1;
@@ -287,42 +313,34 @@ export async function GET() {
           else if (count <= 8) intensity = 3;
           else intensity = 4;
         }
-        
+
         weekDays.push({
           date: dateStr,
-          dayIndex: d, 
+          dayIndex: d,
           count,
           intensity
         });
       }
       heatmapData.push({
-        weekIndex: w, 
+        weekIndex: w,
         days: weekDays
       });
     }
 
-    // I. Recommended Courses (Logic-based)
-    const allCourses = await db.course.findMany({
-      include: { chapters: true }
-    });
-
+    // I. Recommended Courses (Logic-based in memory)
     const recommendedCourses = [];
 
     // Quiz reinforcement check
     for (const enroll of enrollments) {
       if (!enroll.course) continue;
-      const chapterIds = (enroll.course.chapters || []).map(ch => ch.id);
-      if (chapterIds.length === 0) continue;
+      const chapterIds = new Set((enroll.course.chapters || []).map(ch => ch.id));
+      if (chapterIds.size === 0) continue;
 
-      const courseChapterProgresses = await db.chapterProgress.findMany({
-        where: {
-          userId: user.id,
-          chapterId: { in: chapterIds },
-          quizScore: { gt: 0 }
-        }
-      });
+      const courseChapterProgresses = allUserProgresses.filter(
+        p => chapterIds.has(p.chapterId) && typeof p.quizScore === "number" && p.quizScore > 0
+      );
       const quizScores = courseChapterProgresses.map(p => p.quizScore);
-      const avgQuiz = quizScores.length > 0 
+      const avgQuiz = quizScores.length > 0
         ? quizScores.reduce((a, b) => a + b, 0) / quizScores.length
         : 100;
 
@@ -358,20 +376,8 @@ export async function GET() {
     }
 
     // J. Notifications
-    const unreadNotifications = await db.notification.findMany({
-      where: { userId: user.id, read: false },
-      orderBy: { createdAt: "desc" }
-    });
-
-    const notificationsList = await db.notification.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 8
-    });
-
-    // Generate initial welcome notifications if user has none
-    const notificationsCountTotal = await db.notification.count({ where: { userId: user.id } });
-    if (notificationsCountTotal === 0) {
+    let notifications = rawNotifications;
+    if (notifications.length === 0) {
       const defaultNotifs = [
         {
           userId: user.id,
@@ -386,65 +392,32 @@ export async function GET() {
           read: false
         }
       ];
-      await db.notification.createMany({ data: defaultNotifs });
-      
-      const freshNotifs = await db.notification.findMany({
-        where: { userId: user.id },
-        orderBy: { createdAt: "desc" }
-      });
-      unreadNotifications.push(...freshNotifs);
-      notificationsList.push(...freshNotifs);
+      try {
+        await db.notification.createMany({ data: defaultNotifs });
+        notifications = await db.notification.findMany({
+          where: { userId: user.id },
+          orderBy: { createdAt: "desc" },
+          take: 8
+        });
+      } catch (notifErr) {
+        console.warn("Notification init notice:", notifErr);
+      }
     }
 
-        // =====================================================
-    // L. DAILY LEARNING RECAP — 13D
-    // =====================================================
+    const unreadNotifications = notifications.filter(n => !n.read);
+    const notificationsList = notifications.slice(0, 8);
 
-    const startOfDay = new Date();
-    startOfDay.setHours(0, 0, 0, 0);
-
-    const endOfDay = new Date();
-    endOfDay.setHours(23, 59, 59, 999);
-
-    const todayLearningEvents = await db.learningEvent.findMany({
-      where: {
-        userId: user.id,
-        createdAt: {
-          gte: startOfDay,
-          lte: endOfDay,
-        },
-      },
-      orderBy: {
-        createdAt: "asc",
-      },
-    });
-
+    // L. Daily Learning Recap
     const dailyEventCounts = {
       total: todayLearningEvents.length,
-      questions: todayLearningEvents.filter(
-        e => e.eventType === "QUESTION"
-      ).length,
-      mistakes: todayLearningEvents.filter(
-        e => e.eventType === "MISTAKE"
-      ).length,
-      corrections: todayLearningEvents.filter(
-        e => e.eventType === "CORRECTION"
-      ).length,
-      practice: todayLearningEvents.filter(
-        e => e.eventType === "PRACTICE"
-      ).length,
-      explanations: todayLearningEvents.filter(
-        e => e.eventType === "EXPLANATION"
-      ).length,
-      examples: todayLearningEvents.filter(
-        e => e.eventType === "EXAMPLE"
-      ).length,
-      visual: todayLearningEvents.filter(
-        e => e.eventType === "VISUAL"
-      ).length,
-      answers: todayLearningEvents.filter(
-        e => e.eventType === "ANSWER"
-      ).length,
+      questions: todayLearningEvents.filter(e => e.eventType === "QUESTION").length,
+      mistakes: todayLearningEvents.filter(e => e.eventType === "MISTAKE").length,
+      corrections: todayLearningEvents.filter(e => e.eventType === "CORRECTION").length,
+      practice: todayLearningEvents.filter(e => e.eventType === "PRACTICE").length,
+      explanations: todayLearningEvents.filter(e => e.eventType === "EXPLANATION").length,
+      examples: todayLearningEvents.filter(e => e.eventType === "EXAMPLE").length,
+      visual: todayLearningEvents.filter(e => e.eventType === "VISUAL").length,
+      answers: todayLearningEvents.filter(e => e.eventType === "ANSWER").length,
     };
 
     const topicsStudied = Array.from(
@@ -497,25 +470,15 @@ export async function GET() {
 
     const dailyRecap = {
       date: startOfDay.toISOString().split("T")[0],
-
       events: dailyEventCounts,
-
       topicsStudied,
-
       topicsCount: topicsStudied.length,
-
       mistakes: dailyMistakes,
-
       corrections: dailyCorrections,
-
       practice: dailyPractice,
-
       strengths: practicedTopics,
-
       weakConcepts: mistakeTopics,
-
       hasActivity: todayLearningEvents.length > 0,
-
       summary:
         todayLearningEvents.length === 0
           ? "No learning activity recorded today yet."
@@ -559,11 +522,8 @@ export async function GET() {
       continueLearningCourses,
       learningProgress,
       weeklyGoals: weeklyGoalsData,
-            heatmap: heatmapData,
-
-      // 13D Daily Recap
+      heatmap: heatmapData,
       dailyRecap,
-
       recommended: recommendedCourses,
       notifications: {
         unreadCount: unreadNotifications.length,

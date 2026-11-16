@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { useSession } from "@/lib/auth-client";
 import {
   Sparkles,
@@ -98,7 +99,7 @@ export function TopNavbar({
           <Menu size={20} />
         </button>
 
-        <a href="/dashboard" className="flex items-center gap-2.5 group">
+        <Link href="/dashboard" className="flex items-center gap-2.5 group">
           <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-cyan-400 p-[1px] shadow-lg shadow-blue-500/25 group-hover:scale-105 transition-transform flex items-center justify-center overflow-hidden shrink-0">
             <img src="/logo.png" alt="KnowledgeStream AI Logo" className="w-full h-full object-cover rounded-[10px]" />
           </div>
@@ -108,7 +109,7 @@ export function TopNavbar({
               AI
             </span>
           </span>
-        </a>
+        </Link>
       </div>
 
       {/* Center Search Input */}
@@ -182,9 +183,9 @@ export function TopNavbar({
                 <div className="text-xs font-bold text-[var(--text-primary)]">{displayName}</div>
                 <div className="text-[10px] text-[var(--text-muted)] truncate">{displayEmail || "Authenticated User"}</div>
               </div>
-              <a href="/settings" className="flex items-center gap-2 p-2 rounded-xl text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]">
+              <Link href="/settings" className="flex items-center gap-2 p-2 rounded-xl text-xs text-[var(--text-secondary)] hover:bg-[var(--bg-secondary)] hover:text-[var(--text-primary)]">
                 <Settings size={14} /> Settings &amp; Preferences
-              </a>
+              </Link>
               <button
                 onClick={async () => {
                   try {
