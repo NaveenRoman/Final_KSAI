@@ -14,7 +14,7 @@ export default function AuthPage() {
   const [authUser, setAuthUser] = useState<{ name?: string; email?: string; role?: string } | null>(null);
   const [redirectPath, setRedirectPath] = useState<string>("/dashboard");
 
-  // If already authenticated with a valid server session, redirect to their role dashboard
+  // If already authenticated with a valid server session, redirect to returnUrl or role dashboard
   React.useEffect(() => {
     let mounted = true;
     async function checkExistingSession() {
@@ -26,7 +26,9 @@ export default function AuthPage() {
         const data = await res.json();
         if (mounted && data?.user?.id) {
           const role = data.user.role || "Student";
-          const dest = getRoleDashboardPath(role);
+          const searchParams = new URLSearchParams(window.location.search);
+          const returnUrl = searchParams.get("returnUrl") || searchParams.get("callbackUrl");
+          const dest = (returnUrl && returnUrl.startsWith("/")) ? returnUrl : getRoleDashboardPath(role);
           window.location.replace(dest);
         }
       } catch {}
@@ -40,7 +42,9 @@ export default function AuthPage() {
   const handleAuthSuccess = async (user: { name?: string; email?: string; role?: string }) => {
     setAuthUser(user);
     const normalized = normalizeUserRole(user.role);
-    const destination = getRoleDashboardPath(normalized);
+    const searchParams = new URLSearchParams(window.location.search);
+    const returnUrl = searchParams.get("returnUrl") || searchParams.get("callbackUrl");
+    const destination = (returnUrl && returnUrl.startsWith("/")) ? returnUrl : getRoleDashboardPath(normalized);
 
     setRedirectPath(destination);
     window.location.href = destination;

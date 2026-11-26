@@ -31,12 +31,16 @@ const TerminalPanel = nextDynamic(() => import("@/components/editor/terminal/Ter
   ssr: false,
 });
 
+const ScreenMentorStudio = nextDynamic(() => import("@/components/editor/mentor/ScreenMentorStudio"), {
+  ssr: false,
+});
+
 import { LanguageProvider } from "@/components/editor/languages/LanguageContext";
 import { ExplorerProvider } from "@/components/editor/explorer/ExplorerContext";
 import { EditorThemeProvider, useEditorTheme } from "@/components/editor/EditorTheme";
 import { EditorSettingsProvider } from "@/components/editor/EditorSettingsContext";
 import { EditorProvider } from "@/components/editor/EditorContext";
-import { AIResultProvider } from "@/components/editor/AIResultContext";
+import { AIResultProvider, useAIResult } from "@/components/editor/AIResultContext";
 import { AIChatProvider } from "@/components/editor/AIChatContext";
 
 import { Sparkles, MessageSquare, Bot, BookOpen, Terminal, Target, Folder, Code2 } from "lucide-react";
@@ -76,8 +80,47 @@ function EditorLayout() {
   const { darkMode } = useEditorTheme();
   const { showTerminal, setShowTerminal } = useTerminal();
   const { isChallengeMode } = useChallenge();
+  const { setResult, setMode } = useAIResult();
   const [rightPanelTab, setRightPanelTab] = useState<"chat" | "explanation" | "challenge">("explanation");
   const [mobileView, setMobileView] = useState<"editor" | "copilot" | "files">("editor");
+  const [screenMentorOpen, setScreenMentorOpen] = useState(false);
+  const router = useRouter();
+
+  // Enforce authentic student login: redirect unauthenticated sessions to /auth
+  useEffect(() => {
+    let mounted = true;
+    async function checkAuth() {
+      try {
+        const res = await fetch("/api/auth/me");
+        if (res.status === 401 && mounted) {
+          router.replace("/auth?returnUrl=/editor");
+        }
+      } catch {}
+    }
+    checkAuth();
+    return () => {
+      mounted = false;
+    };
+  }, [router]);
+
+  // Screen Mentor activation listener
+  useEffect(() => {
+    const handleOpenScreenMentor = () => setScreenMentorOpen(true);
+    window.addEventListener("codexa-open-screen-mentor", handleOpenScreenMentor);
+    return () => window.removeEventListener("codexa-open-screen-mentor", handleOpenScreenMentor);
+  }, []);
+
+  // Screen Mentor keyboard shortcut (Ctrl+Shift+M or Cmd+Shift+M)
+  useEffect(() => {
+    const handleShortcut = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        e.preventDefault();
+        setScreenMentorOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleShortcut);
+    return () => window.removeEventListener("keydown", handleShortcut);
+  }, []);
 
   // Automatically activate challenge tab when in challenge mode
   useEffect(() => {
@@ -103,6 +146,82 @@ function EditorLayout() {
     window.addEventListener("editor-switch-right-tab", handleSwitch);
     return () => window.removeEventListener("editor-switch-right-tab", handleSwitch);
   }, []);
+
+  // When Teach action is triggered from Screen Mentor (Floating Assistant or Studio)
+  useEffect(() => {
+    const handleScreenMentorTeach = (e: Event) => {
+      setRightPanelTab("explanation");
+      setMode("explain");
+      if (typeof window !== "undefined" && window.innerWidth < 768) {
+        setMobileView("copilot");
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("editor-switch-right-tab", { detail: "explanation" })
+        );
+      }
+
+      const customEvent = e as CustomEvent;
+      const detail = customEvent.detail;
+      if (detail?.guidance) {
+        const {
+          headline,
+          explanation,
+          stepByStepInstructions,
+          suggestedNextAction,
+          targetLocationHint,
+        } = detail.guidance;
+
+        let markdown = `## 🧑‍🏫 ${headline || "Screen Mentor Guidance"}\n\n`;
+        if (explanation) markdown += `${explanation}\n\n`;
+        if (targetLocationHint) markdown += `📍 **Location:** ${targetLocationHint}\n\n`;
+        if (Array.isArray(stepByStepInstructions) && stepByStepInstructions.length > 0) {
+          markdown += `### 📋 Step-by-Step Instructions\n`;
+          stepByStepInstructions.forEach((step: string, i: number) => {
+            markdown += `${i + 1}. ${step}\n`;
+          });
+          markdown += `\n`;
+        }
+        if (suggestedNextAction) {
+          markdown += `💡 **Recommended Next Action:** ${suggestedNextAction}\n`;
+        }
+        setResult(markdown);
+      }
+    };
+    window.addEventListener("codexa-screen-mentor-teach", handleScreenMentorTeach);
+    return () => window.removeEventListener("codexa-screen-mentor-teach", handleScreenMentorTeach);
+  }, [setResult, setMode]);
+
+  // When Auto Code action is triggered from Screen Mentor
+  useEffect(() => {
+    const handleScreenMentorAutoCode = (e: Event) => {
+      setRightPanelTab("explanation");
+      setMode("autocode");
+      if (typeof window !== "undefined" && window.innerWidth < 768) {
+        setMobileView("copilot");
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("editor-switch-right-tab", { detail: "explanation" })
+        );
+      }
+
+      const customEvent = e as CustomEvent;
+      const detail = customEvent.detail;
+      if (detail?.codeSuggestion) {
+        const { targetFile, codeSnippet, explanation } = detail.codeSuggestion;
+        let markdown = `## ⚡ Auto Code Proposal: ${targetFile || "Visible File"}\n\n`;
+        markdown += `> ℹ️ *Review this proposal before applying. External IDE files are never altered directly.*\n\n`;
+        if (explanation) markdown += `${explanation}\n\n`;
+        if (codeSnippet) {
+          markdown += `\`\`\`\n${codeSnippet}\n\`\`\`\n`;
+        }
+        setResult(markdown);
+      }
+    };
+    window.addEventListener("codexa-screen-mentor-autocode", handleScreenMentorAutoCode);
+    return () => window.removeEventListener("codexa-screen-mentor-autocode", handleScreenMentorAutoCode);
+  }, [setResult, setMode]);
 
   // When a file is opened from file tree on mobile, auto-switch to editor view
   useEffect(() => {
@@ -298,6 +417,12 @@ function EditorLayout() {
 
         <StatusBar />
       </div>
+
+      {/* Screen Mentor Studio (Phase 2.1) */}
+      <ScreenMentorStudio
+        open={screenMentorOpen}
+        onClose={() => setScreenMentorOpen(false)}
+      />
     </div>
   );
 }

@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { calculateUserStreak } from "@/lib/streak-service";
 import { calculateLevelFromLifetimeXp } from "@/lib/xp-config";
 import { getCachedCurriculum } from "@/lib/curriculum-cache";
+import { parseSessionToken } from "@/lib/auth-cookie";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,25 @@ export async function GET() {
       headers: await headers(),
     });
 
-    const sessionUserId = session?.user?.id;
+    let sessionUserId = session?.user?.id;
+
+    // 2. Fallback check: Resolve user via cookie session token in DB if headers resolution lagged
+    if (!sessionUserId) {
+      const cookieStore = await cookies();
+      const sessionTokenRaw =
+        cookieStore.get("better-auth.session_token")?.value ||
+        cookieStore.get("sessionToken")?.value;
+      if (sessionTokenRaw) {
+        const rawToken = parseSessionToken(sessionTokenRaw);
+        const dbSession = await db.session.findUnique({
+          where: { token: rawToken },
+          include: { user: true },
+        });
+        if (dbSession && new Date() < dbSession.expiresAt) {
+          sessionUserId = dbSession.userId;
+        }
+      }
+    }
 
     if (!sessionUserId) {
       return NextResponse.json({ success: false, error: "Not authenticated" }, { status: 401 });

@@ -176,6 +176,14 @@ export default function BottomDock() {
         }
     }
 
+    function handleScreenMentor() {
+        if (typeof window !== "undefined") {
+            window.dispatchEvent(
+                new CustomEvent("codexa-open-screen-mentor")
+            );
+        }
+    }
+
     return (
         <div
             className={`min-h-[56px] sm:h-20 border-t backdrop-blur-xl flex items-center justify-start sm:justify-center gap-2.5 sm:gap-4 px-3 sm:px-6 py-2 sm:py-0 overflow-x-auto sm:overflow-x-visible no-scrollbar shrink-0 transition-all duration-300 ${
@@ -250,7 +258,9 @@ export default function BottomDock() {
                                 ? handleDictator
                                 : button.title === "Auto Code"
                                     ? handleAutoCode
-                                    : undefined
+                                    : button.title === "Screen Mentor"
+                                        ? handleScreenMentor
+                                        : undefined
                         }
                         className={`group flex items-center gap-2 sm:gap-3 min-h-[44px] px-4 sm:px-5 py-2.5 sm:py-3 rounded-xl sm:rounded-2xl bg-gradient-to-r ${button.color}
                         hover:scale-105 active:scale-95 transition-all duration-300 shadow-lg hover:shadow-xl text-white shrink-0 touch-manipulation cursor-pointer`}

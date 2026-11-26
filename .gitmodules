@@ -1,0 +1,3 @@
+[submodule "external/jarvis-os"]
+	path = external/jarvis-os
+	url = https://github.com/MAL19INDUSTRIES/JARVIS-OS-V.2

@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
-import { headers } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { auth } from "@/lib/auth";
+import { db } from "@/lib/db";
+import { parseSessionToken } from "@/lib/auth-cookie";
 
 export async function GET(req: Request) {
   try {
@@ -9,7 +11,24 @@ export async function GET(req: Request) {
       headers: await headers(),
     });
 
-    const u = session?.user as any;
+    let u = session?.user as any;
+
+    if (!u) {
+      const cookieStore = await cookies();
+      const sessionTokenRaw =
+        cookieStore.get("better-auth.session_token")?.value ||
+        cookieStore.get("sessionToken")?.value;
+      if (sessionTokenRaw) {
+        const rawToken = parseSessionToken(sessionTokenRaw);
+        const dbSession = await db.session.findUnique({
+          where: { token: rawToken },
+          include: { user: true },
+        });
+        if (dbSession && new Date() < dbSession.expiresAt) {
+          u = dbSession.user;
+        }
+      }
+    }
 
     if (!u) {
       // Purge any invalid/unsigned/zombie session cookies from client browser
