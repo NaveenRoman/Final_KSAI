@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, Suspense } from "react";
 import { useRouter } from "next/navigation";
-import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
+import { getCachedAuthMe, getCachedMyCertificates, getSnapshotAuthMe } from "@/lib/app-client-store";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Award, ShieldCheck, CheckCircle2, Download, Printer, Share2, Eye,
@@ -81,10 +81,7 @@ function CertificatesContent() {
           return;
         }
         if (authUser.name) setSessionUserName(authUser.name);
-        const res = await fetch(
-          `/api/certificates/my-certificates?email=${encodeURIComponent(authUser.email)}`
-        );
-        const d = await res.json();
+        const d = await getCachedMyCertificates(authUser.email);
         if (!active) return;
         const certs = d.certificates || [];
         setCertificates(certs);

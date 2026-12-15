@@ -8,6 +8,7 @@ import { awardXpAndStreak } from "@/lib/xp-service";
 import { executeCode } from "@/lib/code-execution";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 25;
 
 export async function POST(
   req: Request,

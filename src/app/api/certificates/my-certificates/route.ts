@@ -17,12 +17,21 @@ export async function GET(req: Request) {
           include: {
             course: {
               include: {
-                chapters: true,
+                chapters: {
+                  select: { id: true },
+                },
               },
             },
           },
         },
-        progresses: true,
+        progresses: {
+          where: { isCompleted: true },
+          select: {
+            chapterId: true,
+            isCompleted: true,
+            quizScore: true,
+          },
+        },
       },
     });
 
@@ -77,15 +86,18 @@ export async function GET(req: Request) {
       };
     });
 
-    return NextResponse.json({
-      user: {
-        name: user.name,
-        email: user.email,
-        college: user.college,
-        department: user.department,
+    return NextResponse.json(
+      {
+        user: {
+          name: user.name,
+          email: user.email,
+          college: user.college,
+          department: user.department,
+        },
+        certificates,
       },
-      certificates,
-    });
+      { headers: { "Cache-Control": "private, no-store" } }
+    );
   } catch (error) {
     console.error("Error fetching certificates:", error);
     return NextResponse.json({ error: "Failed to fetch certificates" }, { status: 500 });

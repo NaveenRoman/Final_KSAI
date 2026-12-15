@@ -5,8 +5,9 @@
  *
  * - Coalesces concurrent identical GET requests across mounted components
  *   (e.g., LeftSidebar, TopNavbar, MobileNavigationDrawer, and active page).
- * - Enforces strict user isolation: switching or clearing the active user ID
- *   immediately purges all user-scoped cached entries.
+ * - Enforces strict user isolation via monotonic authEpoch + per-slice epochs:
+ *   clearing, logging out, or switching accounts invalidates all in-flight
+ *   requests so stale responses from prior sessions can never populate cache.
  */
 
 export interface AuthMeUser {
@@ -82,6 +83,35 @@ export interface MyCoursesResponse {
   error?: string;
 }
 
+export interface CertificateRecord {
+  certificateId: string;
+  courseId: string;
+  courseTitle: string;
+  courseLanguage: string;
+  courseLevel: string;
+  instructor: string;
+  studentName: string;
+  studentCollege: string;
+  studentDepartment: string;
+  progress: number;
+  completedChapters: number;
+  totalChapters: number;
+  isCompleted: boolean;
+  issueDate: string | null;
+  enrolledAt: string;
+}
+
+export interface MyCertificatesResponse {
+  user?: {
+    name: string;
+    email: string;
+    college?: string | null;
+    department?: string | null;
+  };
+  certificates?: CertificateRecord[];
+  error?: string;
+}
+
 export interface DashboardPayload {
   success?: boolean;
   error?: string;
@@ -101,17 +131,29 @@ export interface DashboardPayload {
 }
 
 let activeUserId: string | null = null;
+let authEpoch = 0;
+
+let authMeEpoch = 0;
+let subEpoch = 0;
+let coursesEpoch = 0;
+let myCoursesEpoch = 0;
+let myCertsEpoch = 0;
+let dashboardEpoch = 0;
+
 let authMeCache: CacheEntry<AuthMeUser | null> | null = null;
 let authMeInFlight: Promise<{ status: number; user: AuthMeUser | null }> | null = null;
 
 let subCache: CacheEntry<SubscriptionStatusData> | null = null;
-let subInFlight: Promise<SubscriptionStatusData> | null = null;
+let subInFlight: Promise<SubscriptionStatusData | null> | null = null;
 
 let coursesCache: CacheEntry<CatalogCourse[]> | null = null;
 let coursesInFlight: Promise<CatalogCourse[]> | null = null;
 
 const myCoursesCache = new Map<string, CacheEntry<MyCoursesResponse>>();
 const myCoursesInFlight = new Map<string, Promise<MyCoursesResponse>>();
+
+const myCertsCache = new Map<string, CacheEntry<MyCertificatesResponse>>();
+const myCertsInFlight = new Map<string, Promise<MyCertificatesResponse>>();
 
 let dashboardCache: CacheEntry<DashboardPayload> | null = null;
 let dashboardInFlight: Promise<{ status: number; data: DashboardPayload | null }> | null = null;
@@ -120,15 +162,24 @@ const AUTH_TTL_MS = 30_000;
 const SUB_TTL_MS = 30_000;
 const COURSES_TTL_MS = 60_000;
 const MY_COURSES_TTL_MS = 20_000;
+const MY_CERTS_TTL_MS = 20_000;
 const DASHBOARD_TTL_MS = 15_000;
 
 function ensureUserScope(userId: string | null | undefined) {
   const normalized = userId || null;
   if (activeUserId && normalized && activeUserId !== normalized) {
+    authEpoch += 1;
+    authMeEpoch += 1;
+    subEpoch += 1;
+    myCoursesEpoch += 1;
+    myCertsEpoch += 1;
+    dashboardEpoch += 1;
     subCache = null;
     subInFlight = null;
     myCoursesCache.clear();
     myCoursesInFlight.clear();
+    myCertsCache.clear();
+    myCertsInFlight.clear();
     dashboardCache = null;
     dashboardInFlight = null;
   }
@@ -137,7 +188,20 @@ function ensureUserScope(userId: string | null | undefined) {
   }
 }
 
+function isUserCacheValid<T>(entry: CacheEntry<T> | null | undefined, now = Date.now()): entry is CacheEntry<T> {
+  if (!entry || entry.expiresAt <= now) return false;
+  if (!activeUserId) return false;
+  return entry.userId === activeUserId;
+}
+
 export function clearAppClientStore(): void {
+  authEpoch += 1;
+  authMeEpoch += 1;
+  subEpoch += 1;
+  myCoursesEpoch += 1;
+  myCertsEpoch += 1;
+  dashboardEpoch += 1;
+
   activeUserId = null;
   authMeCache = null;
   authMeInFlight = null;
@@ -145,33 +209,45 @@ export function clearAppClientStore(): void {
   subInFlight = null;
   myCoursesCache.clear();
   myCoursesInFlight.clear();
+  myCertsCache.clear();
+  myCertsInFlight.clear();
   dashboardCache = null;
   dashboardInFlight = null;
 }
 
 export function invalidateAppClientStore(
-  slices?: Array<"authMe" | "subscription" | "courses" | "myCourses" | "dashboard">
+  slices?: Array<"authMe" | "subscription" | "courses" | "myCourses" | "certificates" | "dashboard">
 ): void {
   if (!slices || slices.length === 0) {
     clearAppClientStore();
+    coursesEpoch += 1;
     coursesCache = null;
     coursesInFlight = null;
     return;
   }
   for (const s of slices) {
     if (s === "authMe") {
+      authMeEpoch += 1;
       authMeCache = null;
       authMeInFlight = null;
     } else if (s === "subscription") {
+      subEpoch += 1;
       subCache = null;
       subInFlight = null;
     } else if (s === "courses") {
+      coursesEpoch += 1;
       coursesCache = null;
       coursesInFlight = null;
     } else if (s === "myCourses") {
+      myCoursesEpoch += 1;
       myCoursesCache.clear();
       myCoursesInFlight.clear();
+    } else if (s === "certificates") {
+      myCertsEpoch += 1;
+      myCertsCache.clear();
+      myCertsInFlight.clear();
     } else if (s === "dashboard") {
+      dashboardEpoch += 1;
       dashboardCache = null;
       dashboardInFlight = null;
     }
@@ -184,6 +260,8 @@ export function seedAuthMeUser(user: AuthMeUser | null): void {
     return;
   }
   ensureUserScope(user.id);
+  authMeEpoch += 1;
+  authMeInFlight = null;
   authMeCache = {
     value: user,
     expiresAt: Date.now() + AUTH_TTL_MS,
@@ -192,40 +270,65 @@ export function seedAuthMeUser(user: AuthMeUser | null): void {
 }
 
 export function getSnapshotAuthMe(): AuthMeUser | null {
-  if (authMeCache && authMeCache.expiresAt > Date.now()) {
+  if (isUserCacheValid(authMeCache)) {
     return authMeCache.value;
   }
   return null;
 }
 
 export function getSnapshotSubscription(): SubscriptionStatusData | null {
-  if (subCache && subCache.expiresAt > Date.now()) {
+  if (isUserCacheValid(subCache)) {
     return subCache.value;
   }
   return null;
 }
 
 export function getSnapshotDashboard(): DashboardPayload | null {
-  if (dashboardCache && dashboardCache.expiresAt > Date.now()) {
+  if (isUserCacheValid(dashboardCache)) {
     return dashboardCache.value;
   }
   return null;
+}
+
+/**
+ * Revalidates session if a protected route is restored from browser bfcache
+ * (e.g., pressing Back after logging out). Zero cost on normal navigations.
+ */
+export function installBfcacheSessionGuard(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onPageShow = (event: PageTransitionEvent) => {
+    if (!event.persisted) return;
+    const priorUserId = activeUserId;
+    void getCachedAuthMe(true).then(({ status, user }) => {
+      if (status === 401 || !user?.id || (priorUserId && user.id !== priorUserId)) {
+        clearAppClientStore();
+        window.location.replace("/auth");
+      }
+    });
+  };
+  window.addEventListener("pageshow", onPageShow);
+  return () => window.removeEventListener("pageshow", onPageShow);
 }
 
 export async function getCachedAuthMe(
   force = false
 ): Promise<{ status: number; user: AuthMeUser | null }> {
   const now = Date.now();
-  if (!force && authMeCache && authMeCache.expiresAt > now) {
+  if (!force && isUserCacheValid(authMeCache, now)) {
     return { status: authMeCache.value ? 200 : 401, user: authMeCache.value };
   }
   if (!force && authMeInFlight) {
     return authMeInFlight;
   }
 
-  authMeInFlight = (async () => {
+  const reqAuthEpoch = authEpoch;
+  const reqSliceEpoch = authMeEpoch;
+  const promise = (async () => {
     try {
       const res = await fetch("/api/auth/me", { credentials: "same-origin" });
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== authMeEpoch) {
+        return { status: 0, user: null };
+      }
       if (res.status === 401 || !res.ok) {
         clearAppClientStore();
         return { status: res.status, user: null };
@@ -235,6 +338,9 @@ export async function getCachedAuthMe(
         return { status: res.status, user: null };
       }
       const json = await res.json();
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== authMeEpoch) {
+        return { status: 0, user: null };
+      }
       const user = (json?.user as AuthMeUser | undefined) ?? null;
       if (user) {
         ensureUserScope(user.id);
@@ -250,45 +356,67 @@ export async function getCachedAuthMe(
     } catch {
       return { status: 0, user: null };
     } finally {
-      authMeInFlight = null;
+      if (reqAuthEpoch === authEpoch && reqSliceEpoch === authMeEpoch) {
+        authMeInFlight = null;
+      }
     }
   })();
 
-  return authMeInFlight;
+  authMeInFlight = promise;
+  return promise;
 }
 
 export async function getCachedSubscriptionStatus(
   force = false
 ): Promise<SubscriptionStatusData | null> {
   const now = Date.now();
-  if (!force && subCache && subCache.expiresAt > now) {
+  if (!force && isUserCacheValid(subCache, now)) {
     return subCache.value;
   }
   if (!force && subInFlight) {
     return subInFlight;
   }
 
-  subInFlight = (async () => {
+  const reqAuthEpoch = authEpoch;
+  const reqSliceEpoch = subEpoch;
+  const reqUserId = activeUserId;
+  const promise = (async () => {
     try {
       const res = await fetch("/api/subscription/status", { credentials: "same-origin" });
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== subEpoch) {
+        return null;
+      }
+      if (res.status === 401) {
+        clearAppClientStore();
+        return { hasActiveSubscription: false, plan: null, subscription: null, features: [] };
+      }
       if (!res.ok) {
         return { hasActiveSubscription: false, plan: null, subscription: null, features: [] };
       }
       const data = (await res.json()) as SubscriptionStatusData;
-      subCache = {
-        value: data,
-        expiresAt: Date.now() + SUB_TTL_MS,
-        userId: activeUserId,
-      };
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== subEpoch) {
+        return null;
+      }
+      const scopedUserId = activeUserId ?? reqUserId;
+      if (scopedUserId) {
+        subCache = {
+          value: data,
+          expiresAt: Date.now() + SUB_TTL_MS,
+          userId: scopedUserId,
+        };
+      }
       return data;
     } catch {
       return { hasActiveSubscription: false, plan: null, subscription: null, features: [] };
     } finally {
-      subInFlight = null;
+      if (reqAuthEpoch === authEpoch && reqSliceEpoch === subEpoch) {
+        subInFlight = null;
+      }
     }
   })();
 
-  return subInFlight;
+  subInFlight = promise;
+  return promise;
 }
 
 export async function getCachedCoursesCatalog(force = false): Promise<CatalogCourse[]> {
@@ -300,10 +428,14 @@ export async function getCachedCoursesCatalog(force = false): Promise<CatalogCou
     return coursesInFlight;
   }
 
-  coursesInFlight = (async () => {
+  const reqSliceEpoch = coursesEpoch;
+  const promise = (async () => {
     try {
       const res = await fetch("/api/courses");
       const data = await res.json();
+      if (reqSliceEpoch !== coursesEpoch) {
+        return [];
+      }
       const list = Array.isArray(data)
         ? data
         : data?.success && Array.isArray(data.courses)
@@ -317,18 +449,21 @@ export async function getCachedCoursesCatalog(force = false): Promise<CatalogCou
     } catch {
       return [];
     } finally {
-      coursesInFlight = null;
+      if (reqSliceEpoch === coursesEpoch) {
+        coursesInFlight = null;
+      }
     }
   })();
 
-  return coursesInFlight;
+  coursesInFlight = promise;
+  return promise;
 }
 
 export async function getCachedMyCourses(email: string, force = false): Promise<MyCoursesResponse> {
   const key = email.toLowerCase().trim();
   const now = Date.now();
   const cached = myCoursesCache.get(key);
-  if (!force && cached && cached.expiresAt > now) {
+  if (!force && isUserCacheValid(cached, now)) {
     return cached.value;
   }
   const existing = myCoursesInFlight.get(key);
@@ -336,53 +471,134 @@ export async function getCachedMyCourses(email: string, force = false): Promise<
     return existing;
   }
 
-  const p = (async () => {
+  const reqAuthEpoch = authEpoch;
+  const reqSliceEpoch = myCoursesEpoch;
+  const reqUserId = activeUserId;
+  const promise = (async () => {
     try {
       const res = await fetch(`/api/courses/my-courses?email=${encodeURIComponent(key)}`, {
         credentials: "same-origin",
       });
-      const data = await res.json();
-      if (res.ok && data?.success) {
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== myCoursesEpoch) {
+        return { success: false, error: "Session changed" };
+      }
+      if (res.status === 401) {
+        clearAppClientStore();
+        return { success: false, error: "Unauthorized" };
+      }
+      const data = (await res.json()) as MyCoursesResponse;
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== myCoursesEpoch) {
+        return { success: false, error: "Session changed" };
+      }
+      const scopedUserId = activeUserId ?? reqUserId;
+      if (res.ok && data?.success && scopedUserId) {
         myCoursesCache.set(key, {
           value: data,
           expiresAt: Date.now() + MY_COURSES_TTL_MS,
-          userId: activeUserId,
+          userId: scopedUserId,
         });
       }
       return data;
+    } catch {
+      return { success: false, error: "Failed to load courses" };
     } finally {
-      myCoursesInFlight.delete(key);
+      if (reqAuthEpoch === authEpoch && reqSliceEpoch === myCoursesEpoch) {
+        myCoursesInFlight.delete(key);
+      }
     }
   })();
 
-  myCoursesInFlight.set(key, p);
-  return p;
+  myCoursesInFlight.set(key, promise);
+  return promise;
+}
+
+export async function getCachedMyCertificates(
+  email: string,
+  force = false
+): Promise<MyCertificatesResponse> {
+  const key = email.toLowerCase().trim();
+  const now = Date.now();
+  const cached = myCertsCache.get(key);
+  if (!force && isUserCacheValid(cached, now)) {
+    return cached.value;
+  }
+  const existing = myCertsInFlight.get(key);
+  if (!force && existing) {
+    return existing;
+  }
+
+  const reqAuthEpoch = authEpoch;
+  const reqSliceEpoch = myCertsEpoch;
+  const reqUserId = activeUserId;
+  const promise = (async () => {
+    try {
+      const res = await fetch(`/api/certificates/my-certificates?email=${encodeURIComponent(key)}`, {
+        credentials: "same-origin",
+      });
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== myCertsEpoch) {
+        return { error: "Session changed", certificates: [] };
+      }
+      if (res.status === 401) {
+        clearAppClientStore();
+        return { error: "Unauthorized", certificates: [] };
+      }
+      const data = (await res.json()) as MyCertificatesResponse;
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== myCertsEpoch) {
+        return { error: "Session changed", certificates: [] };
+      }
+      const scopedUserId = activeUserId ?? reqUserId;
+      if (res.ok && Array.isArray(data?.certificates) && scopedUserId) {
+        myCertsCache.set(key, {
+          value: data,
+          expiresAt: Date.now() + MY_CERTS_TTL_MS,
+          userId: scopedUserId,
+        });
+      }
+      return data;
+    } catch {
+      return { error: "Failed to fetch certificates", certificates: [] };
+    } finally {
+      if (reqAuthEpoch === authEpoch && reqSliceEpoch === myCertsEpoch) {
+        myCertsInFlight.delete(key);
+      }
+    }
+  })();
+
+  myCertsInFlight.set(key, promise);
+  return promise;
 }
 
 export async function getCachedDashboardData(
   force = false
 ): Promise<{ status: number; data: DashboardPayload | null }> {
   const now = Date.now();
-  if (!force && dashboardCache && dashboardCache.expiresAt > now) {
+  if (!force && isUserCacheValid(dashboardCache, now)) {
     return { status: 200, data: dashboardCache.value };
   }
   if (!force && dashboardInFlight) {
     return dashboardInFlight;
   }
 
-  dashboardInFlight = (async () => {
+  const reqAuthEpoch = authEpoch;
+  const reqSliceEpoch = dashboardEpoch;
+  const promise = (async () => {
     try {
       const res = await fetch("/api/dashboard", { credentials: "same-origin" });
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== dashboardEpoch) {
+        return { status: 0, data: null };
+      }
       if (res.status === 401 || !res.ok) {
         if (res.status === 401) clearAppClientStore();
         return { status: res.status, data: null };
       }
       const json = await res.json();
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== dashboardEpoch) {
+        return { status: 0, data: null };
+      }
       if (json?.success) {
         if (json.user?.id) {
           ensureUserScope(json.user.id);
-          // Warm authMe cache from dashboard user payload
-          if (!authMeCache || authMeCache.expiresAt <= Date.now()) {
+          if (!isUserCacheValid(authMeCache, Date.now())) {
             authMeCache = {
               value: {
                 id: json.user.id,
@@ -400,19 +616,25 @@ export async function getCachedDashboardData(
             };
           }
         }
-        dashboardCache = {
-          value: json,
-          expiresAt: Date.now() + DASHBOARD_TTL_MS,
-          userId: json.user?.id ?? activeUserId,
-        };
+        const scopedUserId = json.user?.id ?? activeUserId;
+        if (scopedUserId) {
+          dashboardCache = {
+            value: json,
+            expiresAt: Date.now() + DASHBOARD_TTL_MS,
+            userId: scopedUserId,
+          };
+        }
       }
       return { status: res.status, data: json };
     } catch {
       return { status: 0, data: null };
     } finally {
-      dashboardInFlight = null;
+      if (reqAuthEpoch === authEpoch && reqSliceEpoch === dashboardEpoch) {
+        dashboardInFlight = null;
+      }
     }
   })();
 
-  return dashboardInFlight;
+  dashboardInFlight = promise;
+  return promise;
 }

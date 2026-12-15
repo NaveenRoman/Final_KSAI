@@ -6,6 +6,7 @@ import { parseSessionToken } from "@/lib/auth-cookie";
 import { executeCode } from "@/lib/code-execution";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 25;
 
 export async function POST(
   req: Request,
@@ -100,6 +101,16 @@ export async function POST(
         studentId: user.id,
         stdin: stdinInput,
       });
+
+      if (execRes.infrastructureError) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Code execution infrastructure unavailable: ${execRes.error || "Infrastructure Execution Service Error"}. Please try again shortly.`,
+          },
+          { status: 503 }
+        );
+      }
 
       testResults.push({
         testCaseIndex: i + 1,

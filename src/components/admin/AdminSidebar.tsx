@@ -2,7 +2,8 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { installBfcacheSessionGuard } from "@/lib/app-client-store";
 import {
   LayoutDashboard,
   Users,
@@ -53,35 +54,12 @@ export function AdminSidebar({
   onToggleCollapse,
 }: AdminSidebarProps) {
   const pathname = usePathname();
-  const router = useRouter();
   const [openSubmenu, setOpenSubmenu] = useState<Record<string, boolean>>({
     colleges: true,
     courses: true,
   });
 
-  useEffect(() => {
-    const adminRoutes = [
-      "/admin",
-      "/admin/users",
-      "/admin/colleges",
-      "/admin/courses",
-      "/admin/subscriptions",
-    ].filter((r) => r !== pathname);
-
-    const runPrefetch = () => {
-      for (const route of adminRoutes) {
-        router.prefetch(route);
-      }
-    };
-
-    const win = window as any;
-    if (typeof win.requestIdleCallback === "function") {
-      const id = win.requestIdleCallback(runPrefetch, { timeout: 1500 });
-      return () => win.cancelIdleCallback(id);
-    }
-    const t = globalThis.setTimeout(runPrefetch, 400);
-    return () => globalThis.clearTimeout(t);
-  }, [router, pathname]);
+  useEffect(() => installBfcacheSessionGuard(), []);
 
   const toggleSubmenu = (key: string) => {
     setOpenSubmenu((prev) => ({ ...prev, [key]: !prev[key] }));

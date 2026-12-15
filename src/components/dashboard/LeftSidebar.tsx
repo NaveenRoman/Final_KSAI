@@ -26,6 +26,7 @@ import {
   getCachedSubscriptionStatus,
   getSnapshotAuthMe,
   getSnapshotSubscription,
+  installBfcacheSessionGuard,
 } from "@/lib/app-client-store";
 
 interface LeftSidebarProps {
@@ -163,6 +164,9 @@ export function LeftSidebar({
   const pathname = usePathname();
   const snapshotUser = !userProfile ? getSnapshotAuthMe() : null;
 
+  // Revalidate session if restored from browser back/forward cache
+  useEffect(() => installBfcacheSessionGuard(), []);
+
   // Listen for global custom events to toggle mobile navigation drawer
   useEffect(() => {
     const handleToggle = () => {
@@ -181,32 +185,7 @@ export function LeftSidebar({
     };
   }, []);
 
-  // Selective idle prefetching for frequently visited sidebar routes
-  useEffect(() => {
-    const routesToPrefetch = [
-      "/dashboard",
-      "/courses",
-      "/courses/catalog",
-      "/quiz-generator",
-      "/certificates",
-      "/leaderboard",
-      "/settings",
-    ].filter((r) => r !== pathname);
-
-    const runPrefetch = () => {
-      for (const route of routesToPrefetch) {
-        router.prefetch(route);
-      }
-    };
-
-    const win = window as any;
-    if (typeof win.requestIdleCallback === "function") {
-      const idleId = win.requestIdleCallback(runPrefetch, { timeout: 1500 });
-      return () => win.cancelIdleCallback(idleId);
-    }
-    const timer = globalThis.setTimeout(runPrefetch, 400);
-    return () => globalThis.clearTimeout(timer);
-  }, [router, pathname]);
+  // Nav items prefetch on hover/focus via onMouseEnter/onFocus below
 
   // Auto-close mobile drawer on route change without triggering set-state-in-effect
   const [prevPath, setPrevPath] = useState(pathname);

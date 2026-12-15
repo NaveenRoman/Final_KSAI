@@ -182,8 +182,16 @@ export async function getSuperAdminDashboardData(
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const activityWindowStart =
+    timeframe === "today"
+      ? startOfToday
+      : timeframe === "7d"
+      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+      : timeframe === "3m" || timeframe === "1y"
+      ? new Date(now.getFullYear(), now.getMonth() - 2, 1)
+      : new Date(now.getTime() - 4 * 7 * 24 * 60 * 60 * 1000);
 
-  // 1. Concurrent core count aggregations from SQLite
+  // 1. Concurrent core count aggregations from database
   const [
     totalUsersCount,
     studentsCount,
@@ -198,7 +206,7 @@ export async function getSuperAdminDashboardData(
     certificatesTodayCount,
     colleges,
     courses,
-    enrollments,
+    enrollmentsCount,
     aiActivityLogsCount,
     todayAiLogsCount,
     totalPlatformEventsCount,
@@ -208,8 +216,7 @@ export async function getSuperAdminDashboardData(
     academicClasses,
     recentDbNotifications,
     recentActivityLogs,
-    allCollegeUsers,
-    allUserRegistrations,
+    allUsersOverview,
     allActivityDates,
     topicProgressList,
     learningMemoryList,
@@ -267,33 +274,28 @@ export async function getSuperAdminDashboardData(
 
     // Colleges
     db.college.findMany({
-      include: {
-        departments: {
-          include: {
-            classes: true,
-          },
-        },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        location: true,
+        status: true,
       },
       orderBy: { createdAt: "desc" },
     }),
 
     // Courses
     db.course.findMany({
-      include: {
-        chapters: true,
-        _count: { select: { enrollments: true } },
+      select: {
+        id: true,
+        title: true,
+        lessons: true,
       },
       orderBy: { createdAt: "desc" },
     }),
 
-    // Enrollments (Revenue)
-    db.enrollment.findMany({
-      select: {
-        paidAmount: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: "desc" },
-    }),
+    // Enrollments count
+    db.enrollment.count(),
 
     // AI Activity logs
     db.activityLog.count({
@@ -349,7 +351,7 @@ export async function getSuperAdminDashboardData(
       },
     }),
 
-    // User college and department mappings for real distribution
+    // Combined user projection for distribution, department mapping & registration trends
     db.user.findMany({
       select: {
         collegeId: true,
@@ -358,16 +360,15 @@ export async function getSuperAdminDashboardData(
         department: true,
         role: true,
         lastActiveDate: true,
+        createdAt: true,
       },
     }),
-
-    // Real timestamps for trend charts
-    db.user.findMany({
-      select: { createdAt: true },
-    }),
-    // Real timestamps for genuine platform activity (excluding automated HEARTBEAT)
+    // Bounded timestamps for genuine platform activity (excluding automated HEARTBEAT)
     db.activityLog.findMany({
-      where: { actionType: { not: "HEARTBEAT" } },
+      where: {
+        actionType: { not: "HEARTBEAT" },
+        createdAt: { gte: activityWindowStart },
+      },
       select: { createdAt: true },
     }),
 
@@ -404,6 +405,9 @@ export async function getSuperAdminDashboardData(
       where: { isCompleted: true },
     }),
   ]);
+
+  const allCollegeUsers = allUsersOverview;
+  const allUserRegistrations = allUsersOverview;
 
   // Measure isolated SELECT 1 ping roundtrip and Django backend health concurrently
   const [dbPing, djangoPing] = await Promise.all([
@@ -720,7 +724,7 @@ export async function getSuperAdminDashboardData(
       ? (aiTelemetryAgg._count?.id || 0) + aiTelemetryFailedCount
       : aiActivityLogsCount,
     activeCourses: courses.length,
-    totalEnrollments: enrollments.length,
+    totalEnrollments: enrollmentsCount,
   };
 
   // 7. Honest AI Performance Metrics with Real Telemetry Integration
