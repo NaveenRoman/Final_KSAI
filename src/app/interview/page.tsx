@@ -24,6 +24,7 @@ import {
 import { useRouter } from "next/navigation";
 import { useState, useEffect, type ElementType } from "react";
 import { MobileNavigationDrawer } from "@/components/navigation/MobileNavigationDrawer";
+import { getCachedSubscriptionStatus } from "@/lib/app-client-store";
 
 
 const interviewTypes = [
@@ -106,12 +107,17 @@ export default function InterviewPage() {
   const [isPro, setIsPro] = useState<boolean | null>(null);
 
   useEffect(() => {
-    fetch("/api/subscription/status")
-      .then((res) => res.json())
+    let active = true;
+    getCachedSubscriptionStatus()
       .then((data) => {
-        setIsPro(data.plan === "PRO" || data.isAdmin);
+        if (active && data) setIsPro(data.plan === "PRO" || Boolean(data.isAdmin));
       })
-      .catch(() => setIsPro(false));
+      .catch(() => {
+        if (active) setIsPro(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleStartInterview = (targetUrl: string) => {

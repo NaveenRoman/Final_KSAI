@@ -99,11 +99,28 @@ export async function measureDatabasePing(): Promise<{
   }
 }
 
+let djangoPingCache: {
+  value: {
+    status: "Healthy" | "Degraded" | "Offline";
+    latencyMs: number;
+    service: string;
+    sandbox?: { status: string; mode: string; dockerActive: boolean };
+    error?: string;
+  };
+  expiresAt: number;
+} | null = null;
+let djangoPingInFlight: Promise<{
+  status: "Healthy" | "Degraded" | "Offline";
+  latencyMs: number;
+  service: string;
+  sandbox?: { status: string; mode: string; dockerActive: boolean };
+  error?: string;
+}> | null = null;
+
 /**
  * Performs a protected health check against the Django backend.
- * Uses a strict 2-second timeout (AbortSignal.timeout(2000)).
- * Reports genuine HTTP server availability and roundtrip latency.
- * Does not make false claims about Docker container execution or AI provider status.
+ * Coalesces concurrent checks and caches result for 15s to prevent repeated timeouts
+ * from blocking dashboard rendering when the execution backend is offline.
  */
 export async function measureDjangoPing(): Promise<{
   status: "Healthy" | "Degraded" | "Offline";
@@ -116,6 +133,13 @@ export async function measureDjangoPing(): Promise<{
   };
   error?: string;
 }> {
+  if (djangoPingCache && djangoPingCache.expiresAt > Date.now()) {
+    return djangoPingCache.value;
+  }
+  if (djangoPingInFlight) {
+    return djangoPingInFlight;
+  }
+
   const djangoHealthUrl =
     process.env.DJANGO_HEALTH_URL ||
     (process.env.DJANGO_RUN_URL
@@ -130,42 +154,59 @@ export async function measureDjangoPing(): Promise<{
     headers["X-Internal-Secret"] = secret;
   }
 
-  const t0 = Date.now();
-  try {
-    const res = await fetch(djangoHealthUrl, {
-      method: "GET",
-      headers,
-      signal: AbortSignal.timeout(2000),
-    });
-    const latencyMs = Date.now() - t0;
+  djangoPingInFlight = (async () => {
+    const t0 = Date.now();
+    try {
+      const res = await fetch(djangoHealthUrl, {
+        method: "GET",
+        headers,
+        signal: AbortSignal.timeout(800),
+      });
+      const latencyMs = Date.now() - t0;
 
-    if (!res.ok) {
-      return {
-        status: "Degraded",
+      let result: {
+        status: "Healthy" | "Degraded" | "Offline";
+        latencyMs: number;
+        service: string;
+        sandbox?: { status: string; mode: string; dockerActive: boolean };
+        error?: string;
+      };
+
+      if (!res.ok) {
+        result = {
+          status: "Degraded",
+          latencyMs,
+          service: "Django Execution Backend",
+          error: `HTTP ${res.status}: ${res.statusText}`,
+        };
+      } else {
+        const data = await res.json().catch(() => null);
+        result = {
+          status: latencyMs < 200 ? "Healthy" : "Degraded",
+          latencyMs,
+          service: "Django Execution Backend",
+          sandbox: data?.sandbox,
+        };
+      }
+      djangoPingCache = { value: result, expiresAt: Date.now() + 15_000 };
+      return result;
+    } catch (err: any) {
+      const latencyMs = Date.now() - t0;
+      const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
+      const result = {
+        status: "Offline" as const,
         latencyMs,
         service: "Django Execution Backend",
-        error: `HTTP ${res.status}: ${res.statusText}`,
+        error: isTimeout
+          ? "Request timed out after 800ms"
+          : (err?.message || "Connection refused"),
       };
+      djangoPingCache = { value: result, expiresAt: Date.now() + 15_000 };
+      return result;
+    } finally {
+      djangoPingInFlight = null;
     }
+  })();
 
-    const data = await res.json().catch(() => null);
-
-    return {
-      status: latencyMs < 200 ? "Healthy" : "Degraded",
-      latencyMs,
-      service: "Django Execution Backend",
-      sandbox: data?.sandbox,
-    };
-  } catch (err: any) {
-    const latencyMs = Date.now() - t0;
-    const isTimeout = err?.name === "TimeoutError" || err?.name === "AbortError";
-    return {
-      status: "Offline",
-      latencyMs,
-      service: "Django Execution Backend",
-      error: isTimeout
-        ? "Request timed out after 2000ms"
-        : (err?.message || "Connection refused"),
-    };
-  }
+  return djangoPingInFlight;
 }

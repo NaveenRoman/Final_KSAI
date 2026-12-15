@@ -1,10 +1,34 @@
 "use client";
 
-import React from "react";
-import { LaptopCanvas } from "../canvas/LaptopCanvas";
+import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { Sparkles, Cpu, Code2, Globe } from "lucide-react";
 
+const LaptopCanvas = dynamic(
+  () => import("../canvas/LaptopCanvas").then((m) => m.LaptopCanvas),
+  { ssr: false }
+);
+
 export function DemoSection() {
+  const laptopRef = useRef<HTMLDivElement>(null);
+  const [showLaptop, setShowLaptop] = useState(false);
+
+  useEffect(() => {
+    const el = laptopRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setShowLaptop(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setShowLaptop(entries[0]?.isIntersecting ?? false);
+      },
+      { rootMargin: "250px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <section id="demo" className="py-28 relative z-10 bg-[#09090B]/90 border-t border-white/5">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -42,8 +66,8 @@ export function DemoSection() {
         </div>
 
         {/* 3D Floating Laptop Showcase Canvas */}
-        <div className="w-full flex items-center justify-center relative">
-          <LaptopCanvas />
+        <div ref={laptopRef} className="w-full min-h-[420px] flex items-center justify-center relative">
+          {showLaptop ? <LaptopCanvas /> : null}
         </div>
       </div>
     </section>

@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import { useSession } from "@/lib/auth-client";
+import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
 import {
   Sparkles,
   Bot,
@@ -29,9 +29,22 @@ interface RightAIPanelProps {
 export function RightAIPanel({ isLight = true }: RightAIPanelProps) {
   const [isOpen, setIsOpen] = useState(true);
 
-  // Authenticated Session Identity
-  const { data: session } = useSession();
-  const userName = session?.user?.name;
+  // Authenticated Session Identity (coalesced via shared client store)
+  const [authUser, setAuthUser] = useState<{ id?: string; name?: string } | null>(() =>
+    getSnapshotAuthMe()
+  );
+  useEffect(() => {
+    let active = true;
+    getCachedAuthMe().then(({ status, user }) => {
+      if (active && status === 200 && user) {
+        setAuthUser(user);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+  const userName = authUser?.name;
   const firstName = userName && userName.trim() ? userName.trim().split(" ")[0] : "";
 
   // Student Customizable Timer States
@@ -82,7 +95,7 @@ export function RightAIPanel({ isLight = true }: RightAIPanelProps) {
   const [isTyping, setIsTyping] = useState(false);
 
   // Isolate chat history per authenticated user ID & update greeting on user change/logout
-  const currentUserId = session?.user?.id || "anonymous";
+  const currentUserId = authUser?.id || "anonymous";
   const prevUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {

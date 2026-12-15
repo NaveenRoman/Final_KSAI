@@ -1,20 +1,42 @@
 "use client";
 
 import React from "react";
+import dynamic from "next/dynamic";
 import { BackgroundParticles } from "@/components/canvas/BackgroundParticles";
 import { Navbar } from "@/components/sections/Navbar";
 import { HeroSection } from "@/components/sections/HeroSection";
 import { TrustedSection } from "@/components/sections/TrustedSection";
-import { FeaturesSection } from "@/components/sections/FeaturesSection";
-import { TimelineSection } from "@/components/sections/TimelineSection";
-import { ProductsSection } from "@/components/sections/ProductsSection";
-import { DemoSection } from "@/components/sections/DemoSection";
-import { StatsSection } from "@/components/sections/StatsSection";
-import { TestimonialsSection } from "@/components/sections/TestimonialsSection";
-import { PricingSection } from "@/components/sections/PricingSection";
-import { FAQSection } from "@/components/sections/FAQSection";
-import { CTASection } from "@/components/sections/CTASection";
-import { Footer } from "@/components/sections/Footer";
+
+const FeaturesSection = dynamic(() =>
+  import("@/components/sections/FeaturesSection").then((m) => m.FeaturesSection)
+);
+const TimelineSection = dynamic(() =>
+  import("@/components/sections/TimelineSection").then((m) => m.TimelineSection)
+);
+const ProductsSection = dynamic(() =>
+  import("@/components/sections/ProductsSection").then((m) => m.ProductsSection)
+);
+const DemoSection = dynamic(() =>
+  import("@/components/sections/DemoSection").then((m) => m.DemoSection)
+);
+const StatsSection = dynamic(() =>
+  import("@/components/sections/StatsSection").then((m) => m.StatsSection)
+);
+const TestimonialsSection = dynamic(() =>
+  import("@/components/sections/TestimonialsSection").then((m) => m.TestimonialsSection)
+);
+const PricingSection = dynamic(() =>
+  import("@/components/sections/PricingSection").then((m) => m.PricingSection)
+);
+const FAQSection = dynamic(() =>
+  import("@/components/sections/FAQSection").then((m) => m.FAQSection)
+);
+const CTASection = dynamic(() =>
+  import("@/components/sections/CTASection").then((m) => m.CTASection)
+);
+const Footer = dynamic(() =>
+  import("@/components/sections/Footer").then((m) => m.Footer)
+);
 
 export default function Home() {
   return (

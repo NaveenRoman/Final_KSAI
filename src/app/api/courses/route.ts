@@ -782,11 +782,21 @@ if (
 
       courses = await db.course.findMany({
         orderBy: { createdAt: "desc" },
-        include: { chapters: true },
+        include: { chapters: { orderBy: { orderNumber: "asc" } } },
       });
     }
 
-    return courses;
+    // Strip heavy quizData and challenges JSON blobs from the public catalog payload
+    return courses.map((c: any) => ({
+      ...c,
+      chapters: (c.chapters || []).map((ch: any) => ({
+        id: ch.id,
+        courseId: ch.courseId,
+        title: ch.title,
+        orderNumber: ch.orderNumber,
+        explanation: ch.explanation,
+      })),
+    }));
   }, 60000);
 
     return NextResponse.json({ success: true, courses });

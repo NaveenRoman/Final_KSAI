@@ -2,9 +2,14 @@
 
 import React from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
-import { HeroCoreCanvas } from "../canvas/HeroCoreCanvas";
 import { Sparkles, Play, ArrowRight, ShieldCheck } from "lucide-react";
+
+const HeroCoreCanvas = dynamic(
+  () => import("../canvas/HeroCoreCanvas").then((m) => m.HeroCoreCanvas),
+  { ssr: false }
+);
 
 export function HeroSection() {
   return (

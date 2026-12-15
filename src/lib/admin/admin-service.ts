@@ -412,17 +412,20 @@ export async function getSuperAdminDashboardData(
   ]);
 
   // Centralized Financial Reconciliation across modern orders, subscriptions, and legacy enrollments
+  // Deduplicate identical timeframe lookups (e.g., default timeframe === "30d")
   const [financialOverview, todayFinancial, monthFinancial] = await Promise.all([
     getFinancialOverview(timeframe),
-    getFinancialOverview("today"),
-    getFinancialOverview("30d"),
+    timeframe === "today" ? Promise.resolve(null) : getFinancialOverview("today"),
+    timeframe === "30d" ? Promise.resolve(null) : getFinancialOverview("30d"),
   ]);
+  const resolvedTodayFinancial = todayFinancial ?? financialOverview;
+  const resolvedMonthFinancial = monthFinancial ?? financialOverview;
 
   const revenueDetails: RevenueDetails = {
-    today: todayFinancial.liveGrossCollections,
-    formattedToday: todayFinancial.formattedLiveGrossCollections,
-    thisMonth: monthFinancial.liveGrossCollections,
-    formattedMonth: monthFinancial.formattedLiveGrossCollections,
+    today: resolvedTodayFinancial.liveGrossCollections,
+    formattedToday: resolvedTodayFinancial.formattedLiveGrossCollections,
+    thisMonth: resolvedMonthFinancial.liveGrossCollections,
+    formattedMonth: resolvedMonthFinancial.formattedLiveGrossCollections,
     total: financialOverview.liveGrossCollections,
     formattedTotal: financialOverview.formattedLiveGrossCollections,
     liveTotal: financialOverview.liveGrossCollections,

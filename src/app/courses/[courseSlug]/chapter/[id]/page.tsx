@@ -12,7 +12,10 @@ import LiveTeacher, {
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "@/lib/auth-client";
 import { renderMarkdown } from "@/lib/markdown";
-import { DEFAULT_CHAPTER_SECTIONS, extractChapterTopics } from "@/lib/progression";
+import {
+  DEFAULT_CHAPTER_SECTIONS,
+  extractClientChapterTopics as extractChapterTopics,
+} from "@/lib/progression-sections";
 import {
   extractLessonTitles as parseLessonTitles,
   getFirstUncompletedLesson,

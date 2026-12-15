@@ -1,5 +1,4 @@
 import { db } from "@/lib/db";
-import { getStudentCourseProgress } from "@/lib/subscription-service";
 import { resolveSubjectLabel } from "@/lib/subscription-config";
 import {
   SubscriptionItem,
@@ -97,15 +96,41 @@ export async function getAdminSubscriptionsData(
     userSubsMap.set(s.userId, list);
   });
 
-  // 5. Pre-fetch courses for subject label mapping
-  const allCourses = await db.course.findMany({
-    select: { id: true, title: true, language: true },
-  });
-  const courseIdMap = new Map(allCourses.map((c) => [c.id, c]));
+  // 5. Batch-fetch courses (with chapter IDs) and completed chapter progresses for all subscription users
+  const uniqueSubUserIds = Array.from(new Set(allSubs.map((s) => s.userId)));
+  const [allCourses, allCompletedProgresses] = await Promise.all([
+    db.course.findMany({
+      select: {
+        id: true,
+        title: true,
+        language: true,
+        chapters: { select: { id: true } },
+      },
+    }),
+    uniqueSubUserIds.length > 0
+      ? db.chapterProgress.findMany({
+          where: {
+            userId: { in: uniqueSubUserIds },
+            isCompleted: true,
+          },
+          select: { userId: true, chapterId: true },
+        })
+      : [],
+  ]);
 
-  // 6. Enrich each subscription record
-  const enrichedList: SubscriptionItem[] = await Promise.all(
-    allSubs.map(async (sub) => {
+  const courseIdMap = new Map(allCourses.map((c) => [c.id, c]));
+  const userCompletedChaptersMap = new Map<string, Set<string>>();
+  for (const cp of allCompletedProgresses) {
+    let set = userCompletedChaptersMap.get(cp.userId);
+    if (!set) {
+      set = new Set<string>();
+      userCompletedChaptersMap.set(cp.userId, set);
+    }
+    set.add(cp.chapterId);
+  }
+
+  // 6. Enrich each subscription record in memory (zero per-row DB queries)
+  const enrichedList: SubscriptionItem[] = allSubs.map((sub) => {
       const po =
         (sub.orderId ? orderMap.get(sub.orderId) : null) ||
         (sub.paymentId ? orderMap.get(sub.paymentId) : null);
@@ -156,13 +181,45 @@ export async function getAdminSubscriptionsData(
 
       subjects = Array.from(new Set(subjects));
 
-      // Course completion progress
-      const courseProgress = await getStudentCourseProgress(sub.userId, metadata.courseIds).catch(() => ({
-        overallPercentage: 0,
-        completedChaptersCount: 0,
-        totalChaptersCount: 0,
-        courses: [],
-      }));
+      // Course completion progress computed in memory from batched chapterProgresses
+      const targetCourseIds: string[] | undefined =
+        Array.isArray(metadata.courseIds) && metadata.courseIds.length > 0
+          ? metadata.courseIds
+          : undefined;
+      const relevantCourses = targetCourseIds
+        ? allCourses.filter((c) => targetCourseIds.includes(c.id))
+        : allCourses;
+      const completedSet = userCompletedChaptersMap.get(sub.userId);
+
+      let totalChaptersCount = 0;
+      let completedChaptersCount = 0;
+      const courseDetails = relevantCourses.map((course) => {
+        const courseChapters = course.chapters.length;
+        const completedInCourse = completedSet
+          ? course.chapters.filter((ch) => completedSet.has(ch.id)).length
+          : 0;
+        totalChaptersCount += courseChapters;
+        completedChaptersCount += completedInCourse;
+        return {
+          courseId: course.id,
+          title: course.title,
+          language: course.language,
+          progressPercentage:
+            courseChapters > 0 ? Math.round((completedInCourse / courseChapters) * 100) : 0,
+          completedChapters: completedInCourse,
+          totalChapters: courseChapters,
+        };
+      });
+
+      const courseProgress = {
+        overallPercentage:
+          totalChaptersCount > 0
+            ? Math.round((completedChaptersCount / totalChaptersCount) * 100)
+            : 0,
+        completedChaptersCount,
+        totalChaptersCount,
+        courses: courseDetails,
+      };
 
       // Renewal history: other subscriptions belonging to the same student
       const siblingSubs = (userSubsMap.get(sub.userId) || []).filter((s) => s.id !== sub.id);
@@ -227,8 +284,7 @@ export async function getAdminSubscriptionsData(
         upgradeHistory,
         isLivePayment: Boolean(sub.paymentId && sub.paymentId.startsWith("pay_")),
       };
-    })
-  );
+    });
 
   // 7. Summary metrics before filtering
   const totalCount = enrichedList.length;

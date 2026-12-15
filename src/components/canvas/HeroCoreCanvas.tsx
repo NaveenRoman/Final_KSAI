@@ -214,6 +214,7 @@ export function HeroCoreCanvas() {
   return (
     <div className="w-full h-full min-h-[480px] sm:min-h-[550px] relative z-0 overflow-visible">
       <Canvas
+        dpr={[1, 1.5]}
         camera={{ position: [0, 0, 9.8], fov: 48 }}
         gl={{ antialias: true, alpha: true }}
       >
@@ -222,7 +223,7 @@ export function HeroCoreCanvas() {
         <pointLight position={[-10, -10, -5]} intensity={2.2} color="#06B6D4" />
 
         <NeuralCoreSphere />
-        <FloatingParticles count={250} />
+        <FloatingParticles count={120} />
         <OrbitingTechBadges />
 
         <OrbitControls

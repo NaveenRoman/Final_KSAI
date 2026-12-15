@@ -3,9 +3,20 @@ import { cookies, headers } from "next/headers";
 import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { parseSessionToken } from "@/lib/auth-cookie";
-import { getUserActiveSubscription, checkCourseAccess } from "@/lib/subscription-service";
+import { getUserActiveSubscription } from "@/lib/subscription-service";
+import { FREE_COURSE_TEST_MODE } from "@/lib/course-config";
+import { normalizeUserRole } from "@/lib/roles";
 
 export const dynamic = "force-dynamic";
+
+function normalizeSlug(slugOrId: string): string {
+  const s = (slugOrId || "").toLowerCase().trim();
+  if (s.includes("python")) return "python";
+  if (s.includes("java")) return "java";
+  if (s === "c" || s.startsWith("c_") || s.startsWith("c-")) return "c";
+  if (s.includes("cpp") || s.includes("c++")) return "cpp";
+  return s;
+}
 
 export async function GET(req: Request) {
   try {
@@ -38,7 +49,7 @@ export async function GET(req: Request) {
     if (!user) {
       return NextResponse.json(
         { success: false, error: "Not authenticated", enrollments: [] },
-        { status: 401 }
+        { status: 401, headers: { "Cache-Control": "private, no-store" } }
       );
     }
 
@@ -48,46 +59,121 @@ export async function GET(req: Request) {
     if (requestedEmail && user.email && requestedEmail.toLowerCase().trim() !== user.email.toLowerCase().trim()) {
       return NextResponse.json(
         { success: false, error: "Forbidden: Cannot access courses of another user.", enrollments: [] },
-        { status: 403 }
+        { status: 403, headers: { "Cache-Control": "private, no-store" } }
       );
     }
 
-    const activeSub = await getUserActiveSubscription(user.id);
+    // Parallelize user role lookup, active subscription, and enrollments (eliminates N+1 checkCourseAccess queries)
+    const [dbUser, activeSub, enrollments] = await Promise.all([
+      db.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, role: true },
+      }),
+      getUserActiveSubscription(user.id),
+      db.enrollment.findMany({
+        where: { userId: user.id },
+        include: { course: true },
+        orderBy: { createdAt: "desc" },
+      }),
+    ]);
 
-    const enrollments = await db.enrollment.findMany({
-      where: { userId: user.id },
-      include: { course: true },
-      orderBy: { createdAt: "desc" },
+    const isAdmin = normalizeUserRole(dbUser?.role) === "SUPER_ADMIN";
+
+    // Resolve BASIC 1-month subject/course scope ONCE instead of per enrollment
+    let trustedSubject: string | null = null;
+    let trustedCourseIds: string[] = [];
+
+    if (!isAdmin && !FREE_COURSE_TEST_MODE && activeSub && activeSub.plan !== "PRO" && activeSub.durationMonths !== 4) {
+      if (activeSub.orderId || activeSub.paymentId) {
+        const paymentOrder = await db.paymentOrder.findFirst({
+          where: {
+            OR: [
+              ...(activeSub.orderId ? [{ orderId: activeSub.orderId }] : []),
+              ...(activeSub.paymentId ? [{ paymentId: activeSub.paymentId }] : []),
+            ],
+          },
+          select: { metadata: true },
+        });
+        if (paymentOrder?.metadata) {
+          try {
+            const meta = JSON.parse(paymentOrder.metadata);
+            if (meta.subject) trustedSubject = normalizeSlug(meta.subject);
+            if (Array.isArray(meta.courseIds)) trustedCourseIds = meta.courseIds;
+          } catch {}
+        }
+      }
+
+      if (!trustedSubject && trustedCourseIds.length === 0) {
+        const actLog = await db.activityLog.findFirst({
+          where: {
+            userId: user.id,
+            actionType: "SUBSCRIPTION_ACTIVATED",
+            metadata: { contains: activeSub.id },
+          },
+          orderBy: { createdAt: "desc" },
+          select: { metadata: true },
+        });
+        if (actLog?.metadata) {
+          try {
+            const meta = JSON.parse(actLog.metadata);
+            if (meta.subject) trustedSubject = normalizeSlug(meta.subject);
+            if (Array.isArray(meta.enrolledCourseIds)) trustedCourseIds = meta.enrolledCourseIds;
+          } catch {}
+        }
+      }
+    }
+
+    const enrichedEnrollments = enrollments.map((enr) => {
+      let hasCourseAccess = false;
+      let accessReason: string | null = null;
+
+      if (isAdmin || FREE_COURSE_TEST_MODE || enr.paidAmount > 0) {
+        hasCourseAccess = true;
+      } else if (!activeSub) {
+        hasCourseAccess = false;
+        accessReason = "SUBSCRIPTION_EXPIRED";
+      } else if (activeSub.plan === "PRO" || activeSub.durationMonths === 4) {
+        hasCourseAccess = true;
+      } else if (trustedCourseIds.length > 0) {
+        hasCourseAccess = trustedCourseIds.includes(enr.course.id);
+        if (!hasCourseAccess) accessReason = "SUBJECT_NOT_INCLUDED";
+      } else if (trustedSubject) {
+        hasCourseAccess = normalizeSlug(enr.course.language || enr.course.id) === trustedSubject;
+        if (!hasCourseAccess) accessReason = "SUBJECT_NOT_INCLUDED";
+      } else if (activeSub.paymentId && enr.paymentId !== activeSub.paymentId) {
+        hasCourseAccess = false;
+        accessReason = "SUBJECT_NOT_INCLUDED";
+      } else {
+        hasCourseAccess = true;
+      }
+
+      return {
+        ...enr,
+        hasCourseAccess,
+        accessReason,
+        isSubscriptionActive: !!activeSub,
+        daysRemaining: activeSub?.daysRemaining ?? 0,
+        subscriptionStatus: activeSub ? "ACTIVE" : "EXPIRED",
+        planTier: activeSub?.plan ?? null,
+      };
     });
 
-    const enrichedEnrollments = await Promise.all(
-      enrollments.map(async (enr) => {
-        const access = await checkCourseAccess(user.id, enr.course.language || enr.course.id);
-        return {
-          ...enr,
-          hasCourseAccess: access.hasAccess,
-          accessReason: access.reason ?? null,
-          isSubscriptionActive: !!activeSub,
-          daysRemaining: activeSub?.daysRemaining ?? 0,
-          subscriptionStatus: activeSub ? "ACTIVE" : "EXPIRED",
-          planTier: activeSub?.plan ?? null,
-        };
-      })
+    return NextResponse.json(
+      {
+        success: true,
+        enrollments: enrichedEnrollments,
+        subscription: activeSub
+          ? {
+              plan: activeSub.plan,
+              status: activeSub.status,
+              durationMonths: activeSub.durationMonths,
+              daysRemaining: activeSub.daysRemaining,
+              endDate: activeSub.endDate,
+            }
+          : null,
+      },
+      { headers: { "Cache-Control": "private, no-store" } }
     );
-
-    return NextResponse.json({
-      success: true,
-      enrollments: enrichedEnrollments,
-      subscription: activeSub
-        ? {
-            plan: activeSub.plan,
-            status: activeSub.status,
-            durationMonths: activeSub.durationMonths,
-            daysRemaining: activeSub.daysRemaining,
-            endDate: activeSub.endDate,
-          }
-        : null,
-    });
   } catch (error) {
     console.error("My Courses API Error:", error);
     return NextResponse.json(

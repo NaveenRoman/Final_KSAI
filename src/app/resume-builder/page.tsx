@@ -2,8 +2,12 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
+import {
+  getCachedAuthMe,
+  getCachedSubscriptionStatus,
+  getSnapshotAuthMe,
+} from "@/lib/app-client-store";
 import {
   FileText,
   Upload,
@@ -91,7 +95,7 @@ const SAMPLE_JDS = [
 
 export default function ProfessionalResumeStudio() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const snapUser = getSnapshotAuthMe();
 
   // 4-Step Professional Pipeline:
   // 1 = Upload JD
@@ -138,44 +142,59 @@ export default function ProfessionalResumeStudio() {
     name: string;
     email: string;
     role: string;
-  } | null>(null);
+  } | null>(() =>
+    snapUser
+      ? {
+          id: snapUser.id,
+          name: snapUser.name ?? "",
+          email: snapUser.email ?? "",
+          role: snapUser.role ?? "Student",
+        }
+      : null
+  );
 
   useEffect(() => {
-    if (!isPending) {
-      if (session?.user) {
-        const currentUser = {
-          id: (session.user as any).id,
-          name: session.user.name ?? "",
-          email: session.user.email ?? "",
-          role: (session.user as any).role ?? "Student",
-        };
-        setUser(currentUser);
-        setResumeData((prev) => ({
-          ...prev,
-          personalInfo: {
-            ...prev.personalInfo,
-            fullName: prev.personalInfo.fullName || currentUser.name,
-            email: prev.personalInfo.email || currentUser.email,
-          },
-        }));
+    let active = true;
+    async function init() {
+      const [{ status, user: authUser }, subData] = await Promise.all([
+        getCachedAuthMe(),
+        getCachedSubscriptionStatus().catch(() => null),
+      ]);
+      if (!active) return;
+      if (status === 401 || !authUser) {
+        router.replace("/auth");
+        return;
+      }
+      const currentUser = {
+        id: authUser.id,
+        name: authUser.name ?? "",
+        email: authUser.email ?? "",
+        role: authUser.role ?? "Student",
+      };
+      setUser(currentUser);
+      setResumeData((prev) => ({
+        ...prev,
+        personalInfo: {
+          ...prev.personalInfo,
+          fullName: prev.personalInfo.fullName || currentUser.name,
+          email: prev.personalInfo.email || currentUser.email,
+        },
+      }));
 
-        // Check Pro Subscription status
-        fetch("/api/subscription/status")
-          .then((res) => res.json())
-          .then((data) => {
-            if (data.plan === "PRO" || data.isAdmin) {
-              setIsUnlocked(true);
-            } else {
-              const unlockKey = currentUser.email ? `ksai_resume_module_paid_v2_${currentUser.email}` : "ksai_resume_module_paid_v2_guest";
-              setIsUnlocked(localStorage.getItem(unlockKey) === "true");
-            }
-          })
-          .catch(() => setIsUnlocked(false));
+      if (subData && (subData.plan === "PRO" || subData.isAdmin)) {
+        setIsUnlocked(true);
       } else {
-        router.push("/auth");
+        const unlockKey = currentUser.email
+          ? `ksai_resume_module_paid_v2_${currentUser.email}`
+          : "ksai_resume_module_paid_v2_guest";
+        setIsUnlocked(localStorage.getItem(unlockKey) === "true");
       }
     }
-  }, [session, isPending, router]);
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   // Handle Upgrade to Codexa Pro to Unlock Resume Builder
   const handleUnlockModule = async () => {

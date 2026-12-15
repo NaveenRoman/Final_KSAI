@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { useSession } from "@/lib/auth-client";
+import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
 import {
   X,
@@ -135,7 +135,7 @@ export function CourseDetailsModal({
   onClose,
   onPaymentSuccess,
 }: CourseDetailsModalProps) {
-  const { data: session } = useSession();
+  const router = useRouter();
   const [docViewerOpen, setDocViewerOpen] = useState(false);
   const [paymentError, setPaymentError] = useState<string | null>(null);
 
@@ -267,7 +267,7 @@ export function CourseDetailsModal({
                 onClick={() => {
                   onClose();
                   const firstChapter = (course.language === "python" || course.language === "c") ? "0" : "1";
-                  window.location.href = `/courses/${course.language}/chapter/${firstChapter}`;
+                  router.push(`/courses/${course.language}/chapter/${firstChapter}`);
                 }}
                 className="px-5 py-3.5 rounded-full text-xs font-extrabold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 transition-all flex items-center gap-1.5 shadow-sm"
               >
@@ -279,7 +279,7 @@ export function CourseDetailsModal({
               onClick={() => {
                 onClose();
                 const subject = langKey;
-                window.location.href = `/plans/duration?plan=basic&subject=${subject}`;
+                router.push(`/plans/duration?plan=basic&subject=${subject}`);
               }}
               className="px-8 py-3.5 rounded-full text-sm font-bold text-white bg-gradient-to-r from-blue-600 via-purple-600 to-cyan-500 glow-btn flex items-center gap-2 shadow-xl shadow-blue-500/25 cursor-pointer"
             >

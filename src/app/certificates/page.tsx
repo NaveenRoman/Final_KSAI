@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useRef, Suspense } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
+import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Award, ShieldCheck, CheckCircle2, Download, Printer, Share2, Eye,
@@ -34,9 +34,7 @@ interface CertificateItem {
 function CertificatesContent() {
   const router = useRouter();
   const { notify } = useNotification();
-  const session = useSession();
-  const sessionUser = (session?.data as { user?: { email?: string; name?: string } } | undefined)?.user ?? null;
-  const isPending = session?.isPending ?? false;
+  const [sessionUserName, setSessionUserName] = useState<string>(() => getSnapshotAuthMe()?.name || "");
 
   const [certificates, setCertificates] = useState<CertificateItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -74,58 +72,37 @@ function CertificatesContent() {
 
   useEffect(() => {
     let active = true;
-    if (!isPending) {
-      if (sessionUser?.email) {
-        fetch(`/api/certificates/my-certificates?email=${encodeURIComponent(sessionUser.email)}`)
-          .then((r) => r.json())
-          .then((d) => {
-            if (active) {
-              const certs = d.certificates || [];
-              setCertificates(certs);
-              if (certs.length > 0) {
-                const completed = certs.find((c: CertificateItem) => c.isCompleted || c.progress >= 100);
-                setSelectedCert(completed || certs[0]);
-              }
-              setLoading(false);
-            }
-          })
-          .catch(() => { if (active) setLoading(false); });
-      } else {
-        // Fallback: verify server session before redirecting to avoid client-side race conditions
-        fetch("/api/auth/me")
-          .then((res) => {
-            if (!res.ok) {
-              if (active) router.push("/auth");
-              return null;
-            }
-            return res.json();
-          })
-          .then((data) => {
-            if (!active || !data?.user?.email) return;
-            fetch(`/api/certificates/my-certificates?email=${encodeURIComponent(data.user.email)}`)
-              .then((r) => r.json())
-              .then((d) => {
-                if (active) {
-                  const certs = d.certificates || [];
-                  setCertificates(certs);
-                  if (certs.length > 0) {
-                    const completed = certs.find((c: CertificateItem) => c.isCompleted || c.progress >= 100);
-                    setSelectedCert(completed || certs[0]);
-                  }
-                  setLoading(false);
-                }
-              })
-              .catch(() => { if (active) setLoading(false); });
-          })
-          .catch(() => {
-            if (active) router.push("/auth");
-          });
+    async function loadCertificates() {
+      try {
+        const { status, user: authUser } = await getCachedAuthMe();
+        if (!active) return;
+        if (status === 401 || !authUser?.email) {
+          router.replace("/auth");
+          return;
+        }
+        if (authUser.name) setSessionUserName(authUser.name);
+        const res = await fetch(
+          `/api/certificates/my-certificates?email=${encodeURIComponent(authUser.email)}`
+        );
+        const d = await res.json();
+        if (!active) return;
+        const certs = d.certificates || [];
+        setCertificates(certs);
+        if (certs.length > 0) {
+          const completed = certs.find((c: CertificateItem) => c.isCompleted || c.progress >= 100);
+          setSelectedCert(completed || certs[0]);
+        }
+      } catch {
+        // Handled below
+      } finally {
+        if (active) setLoading(false);
       }
     }
+    void loadCertificates();
     return () => {
       active = false;
     };
-  }, [isPending, sessionUser, router]);
+  }, [router]);
 
   const handlePrint = () => {
     window.print();
@@ -168,7 +145,7 @@ function CertificatesContent() {
   };
 
   // Preview Certificate details
-  const previewStudentName = selectedCert?.studentName || sessionUser?.name || "Alex Johnson";
+  const previewStudentName = selectedCert?.studentName || sessionUserName || "Alex Johnson";
   const previewCourseTitle = selectedCert?.courseTitle || "Python Programming";
   const previewIssueDate = selectedCert?.issueDate
     ? new Date(selectedCert.issueDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })

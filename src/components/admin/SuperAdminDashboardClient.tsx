@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import { AdminSidebar } from "./AdminSidebar";
 import { AdminHeader } from "./AdminHeader";
 import { GlobalSearchModal } from "./GlobalSearchModal";
@@ -33,6 +34,7 @@ export function SuperAdminDashboardClient({
   initialData,
   adminUser,
 }: SuperAdminDashboardClientProps) {
+  const router = useRouter();
   const [data, setData] = useState<SuperAdminDashboardData>(initialData);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isCollapsed, setIsCollapsed] = useState(false);
@@ -98,10 +100,10 @@ export function SuperAdminDashboardClient({
 
           {/* Quick Actions Bar */}
           <QuickActionsBar
-            onAddCollege={() => (window.location.href = "/admin/colleges?action=create")}
-            onAddCourse={() => (window.location.href = "/admin/courses?action=create")}
-            onAddUser={() => (window.location.href = "/admin/users?action=create")}
-            onBroadcast={() => (window.location.href = "/admin/notifications?action=compose")}
+            onAddCollege={() => router.push("/admin/colleges?action=create")}
+            onAddCourse={() => router.push("/admin/courses?action=create")}
+            onAddUser={() => router.push("/admin/users?action=create")}
+            onBroadcast={() => router.push("/admin/notifications?action=compose")}
           />
 
           {/* SECTION 1 — Platform Overview Cards (6 Stat Cards) */}

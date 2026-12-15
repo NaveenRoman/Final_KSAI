@@ -2,8 +2,12 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
+import {
+  getCachedAuthMe,
+  getCachedCoursesCatalog,
+  getSnapshotAuthMe,
+} from "@/lib/app-client-store";
 import {
   Trophy,
   Award,
@@ -40,7 +44,7 @@ interface CourseItem {
 
 export default function LeaderboardPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const snapUser = getSnapshotAuthMe();
 
   const [user, setUser] = useState<{
     id: string;
@@ -48,13 +52,23 @@ export default function LeaderboardPage() {
     email: string;
     role: string;
     college?: string;
-  } | null>(null);
+  } | null>(() =>
+    snapUser
+      ? {
+          id: snapUser.id,
+          name: snapUser.name ?? "",
+          email: snapUser.email ?? "",
+          role: snapUser.role ?? "Student",
+          college: snapUser.college ?? "",
+        }
+      : null
+  );
 
   const [loading, setLoading] = useState(true);
   const [scope, setScope] = useState<"global" | "course" | "college">("global");
   const [windowTime, setWindowTime] = useState<"weekly" | "monthly" | "alltime">("weekly");
   const [selectedCourseId, setSelectedCourseId] = useState<string>("");
-  const [selectedCollege, setSelectedCollege] = useState<string>("");
+  const [selectedCollege, setSelectedCollege] = useState<string>(snapUser?.college ?? "");
   const [searchQuery, setSearchQuery] = useState("");
 
   const [courses, setCourses] = useState<CourseItem[]>([]);
@@ -63,65 +77,40 @@ export default function LeaderboardPage() {
   const [currentUserEntry, setCurrentUserEntry] = useState<LeaderboardUserEntry | null>(null);
   const [resetCountdown, setResetCountdown] = useState<string>("");
 
-  // Auth Protection
+  // Auth Protection via shared coalesced client store
   useEffect(() => {
     let active = true;
-    if (!isPending) {
-      if (session?.user) {
-        const currentUser = {
-          id: (session.user as any).id,
-          name: session.user.name ?? "",
-          email: session.user.email ?? "",
-          role: (session.user as any).role ?? "Student",
-          college: (session.user as any).college ?? "",
-        };
-        setUser(currentUser);
-        if (currentUser.college && !selectedCollege) {
-          setSelectedCollege(currentUser.college);
-        }
-      } else {
-        // Fallback: verify server session before redirecting to avoid client-side race conditions
-        fetch("/api/auth/me")
-          .then((res) => {
-            if (!res.ok) {
-              if (active) router.push("/auth");
-              return null;
-            }
-            return res.json();
-          })
-          .then((data) => {
-            if (!active || !data?.user) return;
-            const currentUser = {
-              id: data.user.id,
-              name: data.user.name ?? "",
-              email: data.user.email ?? "",
-              role: data.user.role ?? "Student",
-              college: data.user.college ?? "",
-            };
-            setUser(currentUser);
-            if (currentUser.college && !selectedCollege) {
-              setSelectedCollege(currentUser.college);
-            }
-          })
-          .catch(() => {
-            if (active) router.push("/auth");
-          });
+    getCachedAuthMe().then(({ status, user: authUser }) => {
+      if (!active) return;
+      if (status === 401 || !authUser) {
+        router.replace("/auth");
+        return;
       }
-    }
+      const currentUser = {
+        id: authUser.id,
+        name: authUser.name ?? "",
+        email: authUser.email ?? "",
+        role: authUser.role ?? "Student",
+        college: authUser.college ?? "",
+      };
+      setUser(currentUser);
+      if (currentUser.college && !selectedCollege) {
+        setSelectedCollege(currentUser.college);
+      }
+    });
     return () => {
       active = false;
     };
-  }, [session, isPending, router, selectedCollege]);
+  }, [router]);
 
   // Fetch Courses & Colleges
   useEffect(() => {
-    fetch("/api/courses")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.courses) {
-          setCourses(data.courses);
-          if (data.courses.length > 0 && !selectedCourseId) {
-            setSelectedCourseId(data.courses[0].id);
+    getCachedCoursesCatalog()
+      .then((coursesList) => {
+        if (coursesList.length > 0) {
+          setCourses(coursesList);
+          if (!selectedCourseId) {
+            setSelectedCourseId(coursesList[0].id);
           }
         }
       })
@@ -167,7 +156,7 @@ export default function LeaderboardPage() {
 
   // Fetch REAL Leaderboard Data from Database API
   useEffect(() => {
-    if (isPending || !session?.user) return;
+    if (!user) return;
     setLoading(true);
 
     let url = `/api/leaderboard?scope=${scope}&window=${windowTime}`;
@@ -181,8 +170,8 @@ export default function LeaderboardPage() {
         setEntries(dbUsers);
         if (data.currentUser) {
           setCurrentUserEntry(data.currentUser);
-        } else if (dbUsers.length > 0) {
-          const found = dbUsers.find((u) => u.userId === session.user.id);
+        } else if (dbUsers.length > 0 && user) {
+          const found = dbUsers.find((u) => u.userId === user.id);
           if (found) setCurrentUserEntry(found);
         }
         setLoading(false);
@@ -191,7 +180,7 @@ export default function LeaderboardPage() {
         console.error("Leaderboard fetch error:", err);
         setLoading(false);
       });
-  }, [scope, windowTime, selectedCourseId, selectedCollege, isPending, session, user]);
+  }, [scope, windowTime, selectedCourseId, selectedCollege, user]);
 
   const getInitials = (name: string) => {
     if (!name) return "U";
@@ -447,7 +436,7 @@ export default function LeaderboardPage() {
               ) : (
                 <div className="divide-y divide-[var(--border-subtle)]">
                   {filteredEntries.map((entry) => {
-                    const isCurrentUser = entry.userId === session?.user?.id || entry.name.toLowerCase() === user?.name.toLowerCase();
+                    const isCurrentUser = entry.userId === user?.id || entry.name.toLowerCase() === user?.name.toLowerCase();
                     return (
                       <div
                         key={entry.userId}

@@ -2,9 +2,13 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
 import { RightAIPanel } from "@/components/dashboard/RightAIPanel";
+import {
+  getCachedAuthMe,
+  getCachedMyCourses,
+  getSnapshotAuthMe,
+} from "@/lib/app-client-store";
 import {
   BookOpen,
   ArrowRight,
@@ -21,7 +25,7 @@ import {
 
 export default function MyCoursesPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const snapUser = getSnapshotAuthMe();
 
   const [activeTab, setActiveTab] = useState("Courses");
   const [enrollments, setEnrollments] = useState<any[]>([]);
@@ -31,70 +35,49 @@ export default function MyCoursesPage() {
     name: string;
     email: string;
     role: string;
-  } | null>(null);
+  } | null>(() =>
+    snapUser
+      ? {
+          id: snapUser.id,
+          name: snapUser.name ?? "",
+          email: snapUser.email ?? "",
+          role: snapUser.role ?? "Student",
+        }
+      : null
+  );
 
   useEffect(() => {
     let active = true;
-    if (!isPending) {
-      if (session?.user) {
+    async function loadCourses() {
+      try {
+        const { status, user: authUser } = await getCachedAuthMe();
+        if (!active) return;
+        if (status === 401 || !authUser) {
+          router.replace("/auth");
+          return;
+        }
         const currentUser = {
-          id: (session.user as any).id,
-          name: session.user.name ?? "",
-          email: session.user.email ?? "",
-          role: (session.user as any).role ?? "Student",
+          id: authUser.id,
+          name: authUser.name ?? "",
+          email: authUser.email ?? "",
+          role: authUser.role ?? "Student",
         };
         setUser(currentUser);
-
-        fetch(`/api/courses/my-courses?email=${currentUser.email}`)
-          .then((res) => res.json())
-          .then((data) => {
-            if (active && data.enrollments) {
-              setEnrollments(data.enrollments);
-            }
-            if (active) setLoading(false);
-          })
-          .catch((err) => {
-            console.error(err);
-            if (active) setLoading(false);
-          });
-      } else {
-        // Fallback: verify server session before redirecting to avoid client-side race conditions
-        fetch("/api/auth/me")
-          .then((res) => {
-            if (!res.ok) {
-              if (active) router.push("/auth");
-              return null;
-            }
-            return res.json();
-          })
-          .then((data) => {
-            if (!active || !data?.user) return;
-            const currentUser = {
-              id: data.user.id,
-              name: data.user.name ?? "",
-              email: data.user.email ?? "",
-              role: data.user.role ?? "Student",
-            };
-            setUser(currentUser);
-            fetch(`/api/courses/my-courses?email=${currentUser.email}`)
-              .then((res) => res.json())
-              .then((d) => {
-                if (active && d.enrollments) setEnrollments(d.enrollments);
-                if (active) setLoading(false);
-              })
-              .catch(() => {
-                if (active) setLoading(false);
-              });
-          })
-          .catch(() => {
-            if (active) router.push("/auth");
-          });
+        const data = await getCachedMyCourses(currentUser.email);
+        if (active && data?.enrollments) {
+          setEnrollments(data.enrollments);
+        }
+      } catch (err) {
+        console.error(err);
+      } finally {
+        if (active) setLoading(false);
       }
     }
+    void loadCourses();
     return () => {
       active = false;
     };
-  }, [session, isPending, router]);
+  }, [router]);
 
   const handleTabChange = (tab: string) => {
     setActiveTab(tab);

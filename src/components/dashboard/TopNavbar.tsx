@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { useSession } from "@/lib/auth-client";
+import { getCachedAuthMe, getSnapshotAuthMe, AuthMeUser } from "@/lib/app-client-store";
+import { handleUserLogout } from "@/lib/auth-logout";
 import {
   Sparkles,
   Search,
@@ -39,9 +40,24 @@ export function TopNavbar({
   showSearch = true,
   onMenuToggle,
 }: TopNavbarProps) {
-  const sessionData = useSession();
-  const sessionUser = (sessionData?.data as any)?.user ?? null;
-  const authUser = user ?? sessionUser;
+  const [cachedUser, setCachedUser] = useState<AuthMeUser | null>(() =>
+    user ? null : getSnapshotAuthMe()
+  );
+
+  useEffect(() => {
+    if (user) return;
+    let active = true;
+    getCachedAuthMe().then(({ status, user: fetched }) => {
+      if (active && status === 200 && fetched) {
+        setCachedUser(fetched);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [user]);
+
+  const authUser = user ?? cachedUser;
   const displayName = authUser?.name || userName || "Student";
   const displayRole = authUser?.role || userRole || "Student";
   const displayEmail = authUser?.email || "";
@@ -187,14 +203,7 @@ export function TopNavbar({
                 <Settings size={14} /> Settings &amp; Preferences
               </Link>
               <button
-                onClick={async () => {
-                  try {
-                    await fetch("/api/auth/logout", { method: "POST" });
-                  } catch (err) {
-                    console.error("Logout failed:", err);
-                  }
-                  window.location.href = "/auth";
-                }}
+                onClick={handleUserLogout}
                 className="w-full flex items-center gap-2 p-2 rounded-xl text-xs text-red-400 hover:bg-red-500/10 text-left cursor-pointer"
               >
                 <ShieldCheck size={14} /> Switch Account / Logout

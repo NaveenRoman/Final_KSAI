@@ -11,7 +11,7 @@ export function BackgroundParticles() {
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    let animationFrameId: number;
+    let animationFrameId = 0;
     let width = (canvas.width = window.innerWidth);
     let height = (canvas.height = window.innerHeight);
 
@@ -22,8 +22,8 @@ export function BackgroundParticles() {
     };
     window.addEventListener("resize", handleResize);
 
-    // Particles array
-    const particleCount = Math.floor((width * height) / 18000);
+    // Cap particle count to bound O(n^2) constellation checks per frame
+    const particleCount = Math.min(45, Math.max(16, Math.floor((width * height) / 28000)));
     const particles = Array.from({ length: particleCount }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
@@ -37,8 +37,14 @@ export function BackgroundParticles() {
     }));
 
     let gridOffset = 0;
+    const maxDistSq = 110 * 110;
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
     const render = () => {
+      if (document.hidden) {
+        animationFrameId = requestAnimationFrame(render);
+        return;
+      }
       ctx.clearRect(0, 0, width, height);
 
       // Render futuristic digital grid line glow
@@ -48,21 +54,18 @@ export function BackgroundParticles() {
 
       gridOffset = (gridOffset + 0.15) % gridSize;
 
+      ctx.beginPath();
       for (let x = 0; x < width; x += gridSize) {
-        ctx.beginPath();
         ctx.moveTo(x, 0);
         ctx.lineTo(x, height);
-        ctx.stroke();
       }
-
       for (let y = gridOffset; y < height; y += gridSize) {
-        ctx.beginPath();
         ctx.moveTo(0, y);
         ctx.lineTo(width, y);
-        ctx.stroke();
       }
+      ctx.stroke();
 
-      // Draw particle constellation connections
+      // Draw particle constellation connections (avoid sqrt when outside radius)
       for (let i = 0; i < particles.length; i++) {
         const p1 = particles[i];
         p1.x += p1.speedX;
@@ -83,9 +86,10 @@ export function BackgroundParticles() {
           const p2 = particles[j];
           const dx = p1.x - p2.x;
           const dy = p1.y - p2.y;
-          const dist = Math.sqrt(dx * dx + dy * dy);
+          const distSq = dx * dx + dy * dy;
 
-          if (dist < 110) {
+          if (distSq < maxDistSq) {
+            const dist = Math.sqrt(distSq);
             ctx.strokeStyle = p1.color;
             ctx.globalAlpha = (1 - dist / 110) * 0.15;
             ctx.beginPath();
@@ -97,14 +101,16 @@ export function BackgroundParticles() {
       }
 
       ctx.globalAlpha = 1.0;
-      animationFrameId = requestAnimationFrame(render);
+      if (!reducedMotion) {
+        animationFrameId = requestAnimationFrame(render);
+      }
     };
 
     render();
 
     return () => {
       window.removeEventListener("resize", handleResize);
-      cancelAnimationFrame(animationFrameId);
+      if (animationFrameId) cancelAnimationFrame(animationFrameId);
     };
   }, []);
 
