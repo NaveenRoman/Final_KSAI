@@ -84,7 +84,9 @@ export const auth = betterAuth({
     },
   },
   baseURL:
-    (process.env.NODE_ENV === "production" || process.env.VERCEL === "1")
+    process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : process.env.NODE_ENV === "production" || process.env.VERCEL === "1"
       ? "https://www.knowledgestreamai.com"
       : process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
   trustedOrigins: [
