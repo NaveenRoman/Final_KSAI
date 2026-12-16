@@ -2,15 +2,23 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
+import { useRouter } from "next/navigation";
 import { BackgroundParticles } from "@/components/canvas/BackgroundParticles";
-import { AuthSceneCanvas } from "@/components/auth/AuthSceneCanvas";
 import { AuthGlassCard } from "@/components/auth/AuthGlassCard";
-import { ArrowLeft, CheckCircle2, UserCheck, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CheckCircle2, ShieldCheck } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 
 import { normalizeUserRole, getRoleDashboardPath } from "@/lib/roles";
+import { clearAppClientStore, getCachedAuthMe } from "@/lib/app-client-store";
+
+const AuthSceneCanvas = dynamic(
+  () => import("@/components/auth/AuthSceneCanvas").then((m) => m.AuthSceneCanvas),
+  { ssr: false }
+);
 
 export default function AuthPage() {
+  const router = useRouter();
   const [authUser, setAuthUser] = useState<{ name?: string; email?: string; role?: string } | null>(null);
   const [redirectPath, setRedirectPath] = useState<string>("/dashboard");
 
@@ -19,17 +27,17 @@ export default function AuthPage() {
     let mounted = true;
     async function checkExistingSession() {
       try {
-        const res = await fetch("/api/auth/me");
-        if (!res.ok || res.status !== 200) return;
-        const contentType = res.headers.get("content-type") || "";
-        if (!contentType.toLowerCase().includes("application/json")) return;
-        const data = await res.json();
-        if (mounted && data?.user?.id) {
-          const role = data.user.role || "Student";
+        const { status, user } = await getCachedAuthMe(true);
+        if (mounted && status === 200 && user?.id) {
+          const role = user.role || "Student";
           const searchParams = new URLSearchParams(window.location.search);
           const returnUrl = searchParams.get("returnUrl") || searchParams.get("callbackUrl");
-          const dest = (returnUrl && returnUrl.startsWith("/")) ? returnUrl : getRoleDashboardPath(role);
-          window.location.replace(dest);
+          const safeReturnUrl =
+            returnUrl && returnUrl.startsWith("/") && !returnUrl.startsWith("//")
+              ? returnUrl
+              : null;
+          const dest = safeReturnUrl || getRoleDashboardPath(role);
+          router.replace(dest);
         }
       } catch {}
     }
@@ -37,17 +45,22 @@ export default function AuthPage() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [router]);
 
   const handleAuthSuccess = async (user: { name?: string; email?: string; role?: string }) => {
+    clearAppClientStore();
     setAuthUser(user);
     const normalized = normalizeUserRole(user.role);
     const searchParams = new URLSearchParams(window.location.search);
     const returnUrl = searchParams.get("returnUrl") || searchParams.get("callbackUrl");
-    const destination = (returnUrl && returnUrl.startsWith("/")) ? returnUrl : getRoleDashboardPath(normalized);
+    const safeReturnUrl =
+      returnUrl && returnUrl.startsWith("/") && !returnUrl.startsWith("//")
+        ? returnUrl
+        : null;
+    const destination = safeReturnUrl || getRoleDashboardPath(normalized);
 
     setRedirectPath(destination);
-    window.location.href = destination;
+    router.replace(destination);
   };
 
   return (

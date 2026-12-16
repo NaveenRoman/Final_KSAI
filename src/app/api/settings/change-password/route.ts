@@ -60,7 +60,7 @@ export async function POST(req: Request) {
 
     if (!user.passwordHash) {
       return NextResponse.json(
-        { error: "This account was signed in using Google OAuth. Password changes are not applicable." },
+        { error: "This account does not have a password set yet. Please use 'Forgot Password?' on the login page to set a password via verified email OTP." },
         { status: 400 }
       );
     }

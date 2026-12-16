@@ -48,7 +48,10 @@ export async function getAuthenticatedUser(req?: Request): Promise<AuthContextUs
         try {
           const cookieStore = await cookies();
           sessionToken =
+            cookieStore.get("__Secure-better-auth.session_token")?.value ||
+            cookieStore.get("__Secure-better-auth.session-token")?.value ||
             cookieStore.get("better-auth.session_token")?.value ||
+            cookieStore.get("better-auth.session-token")?.value ||
             cookieStore.get("sessionToken")?.value ||
             "";
         } catch {}
@@ -66,8 +69,8 @@ export async function getAuthenticatedUser(req?: Request): Promise<AuthContextUs
       }
     }
 
-    // Support authenticated developer tokens signed with INTERNAL_API_SECRET
-    if (!sessionUser && req) {
+    // Support authenticated developer tokens signed with INTERNAL_API_SECRET strictly in non-production
+    if (!sessionUser && req && process.env.NODE_ENV !== "production") {
       const devAuth = req.headers.get("x-developer-auth-token") || req.headers.get("x-developer-session") || req.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
       const internalSecret = process.env.INTERNAL_API_SECRET || process.env.STUDENT_SIGNING_SECRET;
       if (devAuth && internalSecret && devAuth.includes(".")) {
@@ -78,15 +81,21 @@ export async function getAuthenticatedUser(req?: Request): Promise<AuthContextUs
               .createHmac("sha256", internalSecret)
               .update(payloadB64)
               .digest("hex");
-            if (crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expectedSig))) {
+            const sigBuf = Buffer.from(sig);
+            const expectedBuf = Buffer.from(expectedSig);
+            if (
+              sigBuf.length === expectedBuf.length &&
+              crypto.timingSafeEqual(sigBuf, expectedBuf)
+            ) {
               const payload = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf-8"));
               if (payload.expires_at > Math.floor(Date.now() / 1000)) {
+                const tokenRole = normalizeUserRole(payload.role || "STUDENT");
                 return {
                   id: payload.id || "dev-tester-01",
                   name: payload.name || "Developer Tester",
                   email: payload.email || "developer@ksai.internal",
-                  rawRole: "SUPER_ADMIN",
-                  role: "SUPER_ADMIN" as UserRole,
+                  rawRole: payload.role || tokenRole,
+                  role: tokenRole,
                   college: null,
                   department: null,
                   currentYear: null,

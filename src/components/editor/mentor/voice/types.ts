@@ -76,6 +76,8 @@ export interface UseJarvisVoiceReturn {
   isMicMuted: boolean;
   isSpeakerMuted: boolean;
   isLiveGatewayConnected: boolean;
+  isReconnecting: boolean;
+  reconnectAttempts: number;
   selectedLanguage: VoiceLanguage;
   transcript: string;
   lastSpokenText: string | null;
@@ -88,6 +90,8 @@ export interface UseJarvisVoiceReturn {
   stopVoiceSession: () => void;
   interrupt: () => void;
   toggleMute: () => void;
+  toggleMicMute: () => void;
+  toggleSpeakerMute: () => void;
   changeLanguage: (lang: VoiceLanguage) => void;
   toggleProactiveAnnouncements: () => void;
   speakText: (text: string, lang?: VoiceLanguage) => Promise<void>;
@@ -108,5 +112,12 @@ export interface UseJarvisVoiceReturn {
       errors?: string[];
     }
   ) => void;
+  sendErrorAlert: (error: {
+    fingerprint: string;
+    summary: string;
+    severity: string;
+    announcement: string;
+    application: string;
+  }) => void;
   sendTextQuery: (content: string) => void;
 }

@@ -4,21 +4,10 @@ import React, { useState, useEffect } from "react";
 import {
   LayoutDashboard,
   Bot,
-  LayoutGrid,
-  GraduationCap,
   BookOpen,
-  FolderGit2,
-  CheckSquare,
-  Clock,
   Code2,
-  Terminal,
-  FileText,
-  Video,
   Award,
-  Briefcase,
-  Users,
   Trophy,
-  BarChart3,
   Settings,
   LogOut,
   ChevronLeft,
@@ -26,13 +15,19 @@ import {
   Brain,
   Lock,
   Compass,
-  Menu,
-  X,
+  FileText,
+  Video,
 } from "lucide-react";
-import { useSession } from "@/lib/auth-client";
 import { usePathname, useRouter } from "next/navigation";
 import { handleUserLogout } from "@/lib/auth-logout";
 import { MobileNavigationDrawer } from "@/components/navigation/MobileNavigationDrawer";
+import {
+  getCachedAuthMe,
+  getCachedSubscriptionStatus,
+  getSnapshotAuthMe,
+  getSnapshotSubscription,
+  installBfcacheSessionGuard,
+} from "@/lib/app-client-store";
 
 interface LeftSidebarProps {
   activeTab?: string;
@@ -167,7 +162,10 @@ export function LeftSidebar({
 
   const router = useRouter();
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const snapshotUser = !userProfile ? getSnapshotAuthMe() : null;
+
+  // Revalidate session if restored from browser back/forward cache
+  useEffect(() => installBfcacheSessionGuard(), []);
 
   // Listen for global custom events to toggle mobile navigation drawer
   useEffect(() => {
@@ -186,6 +184,8 @@ export function LeftSidebar({
       window.removeEventListener("ksai-close-mobile-sidebar", handleClose);
     };
   }, []);
+
+  // Nav items prefetch on hover/focus via onMouseEnter/onFocus below
 
   // Auto-close mobile drawer on route change without triggering set-state-in-effect
   const [prevPath, setPrevPath] = useState(pathname);
@@ -213,13 +213,18 @@ export function LeftSidebar({
       daysRemaining: number;
       endDate: string;
     } | null;
-  } | null>(null);
+  } | null>(() => getSnapshotSubscription());
 
   useEffect(() => {
-    fetch("/api/subscription/status")
-      .then((res) => res.json())
-      .then((data) => setSubscription(data))
+    let active = true;
+    getCachedSubscriptionStatus()
+      .then((data) => {
+        if (active && data) setSubscription(data);
+      })
       .catch(() => {});
+    return () => {
+      active = false;
+    };
   }, []);
 
   const [localProfile, setLocalProfile] = useState<{
@@ -230,54 +235,53 @@ export function LeftSidebar({
     levelProgressXp?: number;
     targetXp: number;
     image?: string | null;
-  } | null>(null);
+  } | null>(() =>
+    snapshotUser
+      ? {
+          name: snapshotUser.name,
+          role: snapshotUser.role,
+          level: snapshotUser.level ?? 1,
+          xp: snapshotUser.xp ?? 0,
+          levelProgressXp: snapshotUser.levelProgressXp ?? snapshotUser.xp ?? 0,
+          targetXp: snapshotUser.targetXp ?? 1000,
+          image: snapshotUser.image ?? null,
+        }
+      : null
+  );
 
   useEffect(() => {
     if (userProfile) return;
 
-    const controller = new AbortController();
+    let active = true;
 
     async function loadProfile() {
       try {
-        const res = await fetch("/api/dashboard", {
-          signal: controller.signal,
+        const { status, user } = await getCachedAuthMe();
+        if (!active || status !== 200 || !user) return;
+        setLocalProfile({
+          name: user.name,
+          role: user.role,
+          level: user.level ?? 1,
+          xp: user.xp ?? 0,
+          levelProgressXp: user.levelProgressXp ?? user.xp ?? 0,
+          targetXp: user.targetXp ?? 1000,
+          image: user.image ?? null,
         });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.success && data.user && !controller.signal.aborted) {
-          setLocalProfile({
-            name: data.user.name,
-            role: data.user.role,
-            level: data.user.level ?? 1,
-            xp: data.user.xp ?? 0,
-            levelProgressXp: data.user.levelProgressXp ?? data.user.xp ?? 0,
-            targetXp: data.user.targetXp ?? 1000,
-            image: data.user.image,
-          });
-        }
       } catch (err: any) {
-        if (err.name !== "AbortError" && !controller.signal.aborted) {
-          console.warn("Could not load sidebar profile data:", err.message);
+        if (active) {
+          console.warn("Could not load sidebar profile data:", err?.message);
         }
       }
     }
 
-    loadProfile();
+    void loadProfile();
 
     return () => {
-      controller.abort();
+      active = false;
     };
   }, [userProfile]);
 
-  const activeProfile = userProfile || localProfile || (session?.user ? {
-    name: session.user.name ?? "Student",
-    role: (session.user as any).role ?? "Student",
-    level: 1,
-    xp: 0,
-    levelProgressXp: 0,
-    targetXp: 1000,
-    image: session.user.image,
-  } : null);
+  const activeProfile = userProfile || localProfile;
 
   const userRole = activeProfile?.role ?? "Student";
   const isPro = subscription?.plan === "PRO" || userRole === "Admin";

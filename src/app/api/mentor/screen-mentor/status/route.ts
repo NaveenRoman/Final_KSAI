@@ -33,9 +33,9 @@ export async function GET(req: NextRequest) {
         ideRecognition: true, // Phase 2.2
         aiVisionEngine: true, // Phase 2.3
         voiceIntegration: true, // Phase 2.4
-        errorDetection: false,
-        interactiveTeaching: false,
-        visualOverlays: false,
+        errorDetection: true, // Phase 2.5
+        interactiveTeaching: true, // Phase 2.5
+        visualOverlays: true, // Phase 2.5
       },
     });
   } catch (error: any) {

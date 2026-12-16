@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Check, Sparkles, Zap, ArrowRight, ShieldCheck, HelpCircle } from "lucide-react";
 import { Navbar } from "@/components/sections/Navbar";
+import { getCachedSubscriptionStatus, getSnapshotSubscription } from "@/lib/app-client-store";
 
 interface SubscriptionStatus {
   hasActiveSubscription: boolean;
@@ -18,17 +19,27 @@ interface SubscriptionStatus {
 
 export default function PlansPage() {
   const router = useRouter();
-  const [subStatus, setSubStatus] = useState<SubscriptionStatus | null>(null);
-  const [loadingStatus, setLoadingStatus] = useState(true);
+  const snapSub = getSnapshotSubscription();
+  const [subStatus, setSubStatus] = useState<SubscriptionStatus | null>(
+    snapSub ? (snapSub as SubscriptionStatus) : null
+  );
+  const [loadingStatus, setLoadingStatus] = useState(!snapSub);
 
   useEffect(() => {
-    fetch("/api/subscription/status")
-      .then((res) => res.json())
+    let active = true;
+    getCachedSubscriptionStatus()
       .then((data) => {
-        setSubStatus(data);
-        setLoadingStatus(false);
+        if (active) {
+          setSubStatus(data as SubscriptionStatus);
+          setLoadingStatus(false);
+        }
       })
-      .catch(() => setLoadingStatus(false));
+      .catch(() => {
+        if (active) setLoadingStatus(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   return (

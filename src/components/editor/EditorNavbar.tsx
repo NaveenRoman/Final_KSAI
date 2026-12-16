@@ -2,10 +2,12 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEditorTheme } from "./EditorTheme";
 import Image from "next/image";
 import LanguageDropdown from "./LanguageDropdown";
-import SettingsModal from "./SettingsModal";
+
+const SettingsModal = dynamic(() => import("./SettingsModal"), { ssr: false });
 
 import { useTabs } from "./tabs/TabContext";
 

@@ -59,12 +59,6 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
   const [isLoading, setIsLoading] = useState(false);
   const isSignupActive = activeTab === "signup";
   const [authenticatedUser, setAuthenticatedUser] = useState<{ name?: string; email?: string; role?: string } | null>(null);
-  const [googlePrefill, setGooglePrefill] = useState<{
-    name: string;
-    email: string;
-    googleId?: string;
-    emailVerified?: boolean;
-  } | null>(null);
 
   const currentPortal = PORTALS.find((p) => p.id === selectedPortalId) || PORTALS[0];
 
@@ -82,16 +76,6 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
     if (authenticatedUser) {
       onAuthSuccess(authenticatedUser);
     }
-  };
-
-  const handleGooglePrefill = (data: {
-    name: string;
-    email: string;
-    googleId?: string;
-    emailVerified?: boolean;
-  }) => {
-    setGooglePrefill(data);
-    setActiveTab("signup");
   };
 
   return (
@@ -207,7 +191,6 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
                 <LoginForm
                   onSubmitSuccess={handleStartAuth}
                   onSwitchToSignUp={() => setActiveTab("signup")}
-                  onGooglePrefill={handleGooglePrefill}
                 />
               </motion.div>
             ) : (
@@ -221,7 +204,6 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
                 <SignUpForm
                   onSubmitSuccess={handleStartAuth}
                   onSwitchToLogin={() => setActiveTab("login")}
-                  googlePrefill={googlePrefill}
                 />
               </motion.div>
             )}

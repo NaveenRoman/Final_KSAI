@@ -182,8 +182,16 @@ export async function getSuperAdminDashboardData(
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
   const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+  const activityWindowStart =
+    timeframe === "today"
+      ? startOfToday
+      : timeframe === "7d"
+      ? new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)
+      : timeframe === "3m" || timeframe === "1y"
+      ? new Date(now.getFullYear(), now.getMonth() - 2, 1)
+      : new Date(now.getTime() - 4 * 7 * 24 * 60 * 60 * 1000);
 
-  // 1. Concurrent core count aggregations from SQLite
+  // 1. Concurrent core count aggregations from database
   const [
     totalUsersCount,
     studentsCount,
@@ -198,7 +206,7 @@ export async function getSuperAdminDashboardData(
     certificatesTodayCount,
     colleges,
     courses,
-    enrollments,
+    enrollmentsCount,
     aiActivityLogsCount,
     todayAiLogsCount,
     totalPlatformEventsCount,
@@ -208,8 +216,7 @@ export async function getSuperAdminDashboardData(
     academicClasses,
     recentDbNotifications,
     recentActivityLogs,
-    allCollegeUsers,
-    allUserRegistrations,
+    allUsersOverview,
     allActivityDates,
     topicProgressList,
     learningMemoryList,
@@ -267,33 +274,28 @@ export async function getSuperAdminDashboardData(
 
     // Colleges
     db.college.findMany({
-      include: {
-        departments: {
-          include: {
-            classes: true,
-          },
-        },
+      select: {
+        id: true,
+        name: true,
+        code: true,
+        location: true,
+        status: true,
       },
       orderBy: { createdAt: "desc" },
     }),
 
     // Courses
     db.course.findMany({
-      include: {
-        chapters: true,
-        _count: { select: { enrollments: true } },
+      select: {
+        id: true,
+        title: true,
+        lessons: true,
       },
       orderBy: { createdAt: "desc" },
     }),
 
-    // Enrollments (Revenue)
-    db.enrollment.findMany({
-      select: {
-        paidAmount: true,
-        createdAt: true,
-      },
-      orderBy: { createdAt: "desc" },
-    }),
+    // Enrollments count
+    db.enrollment.count(),
 
     // AI Activity logs
     db.activityLog.count({
@@ -349,7 +351,7 @@ export async function getSuperAdminDashboardData(
       },
     }),
 
-    // User college and department mappings for real distribution
+    // Combined user projection for distribution, department mapping & registration trends
     db.user.findMany({
       select: {
         collegeId: true,
@@ -358,16 +360,15 @@ export async function getSuperAdminDashboardData(
         department: true,
         role: true,
         lastActiveDate: true,
+        createdAt: true,
       },
     }),
-
-    // Real timestamps for trend charts
-    db.user.findMany({
-      select: { createdAt: true },
-    }),
-    // Real timestamps for genuine platform activity (excluding automated HEARTBEAT)
+    // Bounded timestamps for genuine platform activity (excluding automated HEARTBEAT)
     db.activityLog.findMany({
-      where: { actionType: { not: "HEARTBEAT" } },
+      where: {
+        actionType: { not: "HEARTBEAT" },
+        createdAt: { gte: activityWindowStart },
+      },
       select: { createdAt: true },
     }),
 
@@ -405,6 +406,9 @@ export async function getSuperAdminDashboardData(
     }),
   ]);
 
+  const allCollegeUsers = allUsersOverview;
+  const allUserRegistrations = allUsersOverview;
+
   // Measure isolated SELECT 1 ping roundtrip and Django backend health concurrently
   const [dbPing, djangoPing] = await Promise.all([
     measureDatabasePing(),
@@ -412,17 +416,20 @@ export async function getSuperAdminDashboardData(
   ]);
 
   // Centralized Financial Reconciliation across modern orders, subscriptions, and legacy enrollments
+  // Deduplicate identical timeframe lookups (e.g., default timeframe === "30d")
   const [financialOverview, todayFinancial, monthFinancial] = await Promise.all([
     getFinancialOverview(timeframe),
-    getFinancialOverview("today"),
-    getFinancialOverview("30d"),
+    timeframe === "today" ? Promise.resolve(null) : getFinancialOverview("today"),
+    timeframe === "30d" ? Promise.resolve(null) : getFinancialOverview("30d"),
   ]);
+  const resolvedTodayFinancial = todayFinancial ?? financialOverview;
+  const resolvedMonthFinancial = monthFinancial ?? financialOverview;
 
   const revenueDetails: RevenueDetails = {
-    today: todayFinancial.liveGrossCollections,
-    formattedToday: todayFinancial.formattedLiveGrossCollections,
-    thisMonth: monthFinancial.liveGrossCollections,
-    formattedMonth: monthFinancial.formattedLiveGrossCollections,
+    today: resolvedTodayFinancial.liveGrossCollections,
+    formattedToday: resolvedTodayFinancial.formattedLiveGrossCollections,
+    thisMonth: resolvedMonthFinancial.liveGrossCollections,
+    formattedMonth: resolvedMonthFinancial.formattedLiveGrossCollections,
     total: financialOverview.liveGrossCollections,
     formattedTotal: financialOverview.formattedLiveGrossCollections,
     liveTotal: financialOverview.liveGrossCollections,
@@ -717,7 +724,7 @@ export async function getSuperAdminDashboardData(
       ? (aiTelemetryAgg._count?.id || 0) + aiTelemetryFailedCount
       : aiActivityLogsCount,
     activeCourses: courses.length,
-    totalEnrollments: enrollments.length,
+    totalEnrollments: enrollmentsCount,
   };
 
   // 7. Honest AI Performance Metrics with Real Telemetry Integration
@@ -1034,18 +1041,20 @@ export async function getDetailedCollegesList(): Promise<CollegesPageData> {
     }),
   ]);
 
-  // Aggregate student and faculty counts per college
+  // Aggregate student and faculty counts per college using O(1) Map lookups
   const userCountsByCollege: Record<string, { students: number; faculty: number }> = {};
+  const collegeById = new Map<string, typeof colleges[number]>();
+  const collegeByName = new Map<string, typeof colleges[number]>();
   for (const col of colleges) {
     userCountsByCollege[col.id] = { students: 0, faculty: 0 };
+    collegeById.set(col.id, col);
+    collegeByName.set(col.name.toLowerCase().trim(), col);
   }
 
   for (const u of allUsers) {
-    const matchedCol = colleges.find(
-      (c) =>
-        c.id === u.collegeId ||
-        (u.college && c.name.toLowerCase().trim() === u.college.toLowerCase().trim())
-    );
+    const matchedCol =
+      (u.collegeId ? collegeById.get(u.collegeId) : undefined) ||
+      (u.college ? collegeByName.get(u.college.toLowerCase().trim()) : undefined);
 
     if (matchedCol) {
       if (!userCountsByCollege[matchedCol.id]) {

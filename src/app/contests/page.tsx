@@ -2,10 +2,10 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { TopNavbar } from "@/components/dashboard/TopNavbar";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
 import { RightAIPanel } from "@/components/dashboard/RightAIPanel";
+import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
 import { Trophy, ArrowRight, Sparkles, Calendar, Code2, Loader2, CheckCircle2 } from "lucide-react";
 
 interface ContestChallenge {
@@ -28,7 +28,7 @@ interface Contest {
 
 export default function StudentContestsPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const snapUser = getSnapshotAuthMe();
 
   const [activeTab, setActiveTab] = useState("Contests");
   const [contests, setContests] = useState<Contest[]>([]);
@@ -36,64 +36,36 @@ export default function StudentContestsPage() {
   const [user, setUser] = useState<{
     name: string;
     role: string;
-  } | null>(null);
+  } | null>(() =>
+    snapUser ? { name: snapUser.name ?? "Student", role: snapUser.role ?? "Student" } : null
+  );
 
   useEffect(() => {
     let active = true;
-    if (!isPending) {
-      if (session?.user) {
-        setUser({
-          name: session.user.name ?? "Student",
-          role: (session.user as any).role ?? "Student",
-        });
-
-        fetch("/api/contests")
-          .then((res) => res.json())
-          .then((data) => {
-            if (active && data.success && Array.isArray(data.contests)) {
-              setContests(data.contests);
-            }
-            if (active) setLoading(false);
-          })
-          .catch((err) => {
-            console.error(err);
-            if (active) setLoading(false);
-          });
-      } else {
-        // Fallback: verify server session before redirecting to avoid client-side race conditions
-        fetch("/api/auth/me")
-          .then((res) => {
-            if (!res.ok) {
-              if (active) router.push("/auth");
-              return null;
-            }
-            return res.json();
-          })
-          .then((data) => {
-            if (!active || !data?.user) return;
-            setUser({
-              name: data.user.name ?? "Student",
-              role: data.user.role ?? "Student",
-            });
-            fetch("/api/contests")
-              .then((res) => res.json())
-              .then((d) => {
-                if (active && d.success && Array.isArray(d.contests)) {
-                  setContests(d.contests);
-                }
-                if (active) setLoading(false);
-              })
-              .catch(() => { if (active) setLoading(false); });
-          })
-          .catch(() => {
-            if (active) router.push("/auth");
-          });
+    async function load() {
+      const [{ status, user: authUser }, contestsRes] = await Promise.all([
+        getCachedAuthMe(),
+        fetch("/api/contests").then((r) => r.json()).catch(() => null),
+      ]);
+      if (!active) return;
+      if (status === 401 || !authUser) {
+        router.replace("/auth");
+        return;
       }
+      setUser({
+        name: authUser.name ?? "Student",
+        role: authUser.role ?? "Student",
+      });
+      if (contestsRes?.success && Array.isArray(contestsRes.contests)) {
+        setContests(contestsRes.contests);
+      }
+      setLoading(false);
     }
+    void load();
     return () => {
       active = false;
     };
-  }, [session, isPending, router]);
+  }, [router]);
 
   const handleTabChange = (tab: string) => {
     setActiveTab(tab);

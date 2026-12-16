@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { installBfcacheSessionGuard } from "@/lib/app-client-store";
 import {
   LayoutDashboard,
   Users,
@@ -57,6 +58,8 @@ export function AdminSidebar({
     colleges: true,
     courses: true,
   });
+
+  useEffect(() => installBfcacheSessionGuard(), []);
 
   const toggleSubmenu = (key: string) => {
     setOpenSubmenu((prev) => ({ ...prev, [key]: !prev[key] }));

@@ -1,12 +1,15 @@
 "use client";
 
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { normalizeUserRole, getRoleDashboardPath } from "@/lib/roles";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
 import DashboardLoading from "./loading";
 import { handleUserLogout } from "@/lib/auth-logout";
+import {
+  getCachedDashboardData,
+  getSnapshotDashboard,
+} from "@/lib/app-client-store";
 import {
   BookOpen, Star, Sparkles, Trophy, Settings, LogOut, ChevronLeft, ChevronRight,
   TrendingUp, Award, Play, CheckCircle2, AlertTriangle, ArrowRight,
@@ -33,13 +36,15 @@ interface CourseSlide {
   } | null;
 }
 
+let lastDashboardHeartbeatAt = 0;
+
 export default function DashboardPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const initialSnapshot = getSnapshotDashboard();
 
   // Dashboard state
-  const [data, setData] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState<any>(initialSnapshot);
+  const [loading, setLoading] = useState(!initialSnapshot);
   const [error, setError] = useState<string | null>(null);
 
   // Notifications state
@@ -51,6 +56,8 @@ export default function DashboardPage() {
   const [currentCompleteIndex, setCurrentCompleteIndex] = useState(0);
   const learnAutoplayRef = useRef<NodeJS.Timeout | null>(null);
   const completeAutoplayRef = useRef<NodeJS.Timeout | null>(null);
+  const learnResumeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const completeResumeTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [pausedLearn, setPausedLearn] = useState(false);
   const [pausedComplete, setPausedComplete] = useState(false);
 
@@ -160,9 +167,13 @@ export default function DashboardPage() {
     await handleUserLogout();
   };
 
-  // Heartbeat ping effect
+  // Heartbeat ping effect (throttled across navigations to avoid spamming DB on route switches)
   useEffect(() => {
     const sendHeartbeat = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      const now = Date.now();
+      if (now - lastDashboardHeartbeatAt < 55_000) return;
+      lastDashboardHeartbeatAt = now;
       try {
         await fetch("/api/activity/log", {
           method: "POST",
@@ -174,9 +185,12 @@ export default function DashboardPage() {
       }
     };
 
-    sendHeartbeat();
+    const initialDelay = window.setTimeout(sendHeartbeat, 1500);
     const interval = setInterval(sendHeartbeat, 60000);
-    return () => clearInterval(interval);
+    return () => {
+      window.clearTimeout(initialDelay);
+      clearInterval(interval);
+    };
   }, []);
 
   // Close dropdowns on click outside
@@ -197,21 +211,19 @@ export default function DashboardPage() {
   }, []);
 
   // Fetch dashboard metrics
-  const fetchDashboardData = async (signal?: AbortSignal) => {
+  const fetchDashboardData = async (force = false, isActive = () => true) => {
     try {
-      const res = await fetch("/api/dashboard", { signal });
-      if (res.status === 401) {
+      const { status, data: json } = await getCachedDashboardData(force);
+      if (!isActive()) return;
+      if (status === 401) {
         router.replace("/auth");
         return;
       }
-      if (!res.ok) {
-        if (!signal?.aborted) {
-          setError("Failed to load dashboard metrics");
-        }
+      if (!json) {
+        if (!data) setError("Failed to load dashboard metrics");
         return;
       }
-      const json = await res.json();
-      if (json.success && !signal?.aborted) {
+      if (json.success) {
         if (json.user?.role) {
           const normRole = normalizeUserRole(json.user.role);
           if (normRole !== "STUDENT") {
@@ -220,46 +232,35 @@ export default function DashboardPage() {
           }
         }
         setData(json);
-      } else if (!signal?.aborted) {
+      } else {
         setError(json.error || "Failed to load dashboard metrics");
       }
     } catch (err: any) {
-      if (err.name !== "AbortError" && !signal?.aborted) {
+      if (isActive()) {
         console.warn("Dashboard fetch warning:", err.message);
         setError(err.message || "Network error loading dashboard.");
       }
     } finally {
-      if (!signal?.aborted) {
+      if (isActive()) {
         setLoading(false);
       }
     }
   };
 
   useEffect(() => {
-    const controller = new AbortController();
-    fetchDashboardData(controller.signal);
+    let active = true;
+    fetchDashboardData(false, () => active);
     return () => {
-      controller.abort();
+      active = false;
     };
   }, []);
-
-  useEffect(() => {
-    if (!isPending && session?.user) {
-      const rawRole = (session.user as any)?.role;
-      if (rawRole) {
-        const normRole = normalizeUserRole(rawRole);
-        if (normRole !== "STUDENT") {
-          router.replace(getRoleDashboardPath(normRole));
-        }
-      }
-    }
-  }, [session, isPending, router]);
 
   // Continue Learning Autoplay Control
   const startLearnAutoplay = () => {
     stopLearnAutoplay();
     if (!pausedLearn && data?.continueLearningCourses && data.continueLearningCourses.length > 1) {
       learnAutoplayRef.current = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
         setCurrentLearnIndex((prev) => (prev + 1) % data.continueLearningCourses.length);
       }, 5000);
     }
@@ -276,7 +277,8 @@ export default function DashboardPage() {
     stopLearnAutoplay();
     setPausedLearn(true);
     setCurrentLearnIndex(index);
-    setTimeout(() => {
+    if (learnResumeTimerRef.current) clearTimeout(learnResumeTimerRef.current);
+    learnResumeTimerRef.current = setTimeout(() => {
       setPausedLearn(false);
     }, 6000);
   };
@@ -286,6 +288,7 @@ export default function DashboardPage() {
     stopCompleteAutoplay();
     if (!pausedComplete && data?.continueLearningCourses && data.continueLearningCourses.length > 1) {
       completeAutoplayRef.current = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
         setCurrentCompleteIndex((prev) => (prev + 1) % data.continueLearningCourses.length);
       }, 6000);
     }
@@ -302,10 +305,18 @@ export default function DashboardPage() {
     stopCompleteAutoplay();
     setPausedComplete(true);
     setCurrentCompleteIndex(index);
-    setTimeout(() => {
+    if (completeResumeTimerRef.current) clearTimeout(completeResumeTimerRef.current);
+    completeResumeTimerRef.current = setTimeout(() => {
       setPausedComplete(false);
     }, 6000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (learnResumeTimerRef.current) clearTimeout(learnResumeTimerRef.current);
+      if (completeResumeTimerRef.current) clearTimeout(completeResumeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (data?.continueLearningCourses) {
@@ -381,7 +392,7 @@ export default function DashboardPage() {
         body: JSON.stringify({ id: notificationId })
       });
       if (res.ok) {
-        fetchDashboardData();
+        fetchDashboardData(true);
       }
     } catch (err) {
       console.error("Failed to mark notification as read:", err);

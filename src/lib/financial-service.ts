@@ -193,7 +193,43 @@ export function classifyTransactionProvenance(tx: {
  * - Never estimates gateway fees (only actual recorded fees are included).
  * - Processed refunds are subtracted from net receipts and revenue.
  */
+const financialOverviewCache = new Map<string, { data: FinancialOverview; expiresAt: number }>();
+const financialOverviewInFlight = new Map<string, Promise<FinancialOverview>>();
+const FINANCIAL_CACHE_TTL_MS = 5000;
+
 export async function getFinancialOverview(
+  timeframe: "today" | "7d" | "30d" | "3m" | "1y" | "all" = "all"
+): Promise<FinancialOverview> {
+  const nowTs = Date.now();
+  const cached = financialOverviewCache.get(timeframe);
+  if (cached && cached.expiresAt > nowTs) {
+    return cached.data;
+  }
+  const existing = financialOverviewInFlight.get(timeframe);
+  if (existing) {
+    return existing;
+  }
+
+  const promise = computeFinancialOverview(timeframe)
+    .then((data) => {
+      if (financialOverviewCache.size >= 12) {
+        const oldestKey = financialOverviewCache.keys().next().value;
+        if (oldestKey) financialOverviewCache.delete(oldestKey);
+      }
+      financialOverviewCache.set(timeframe, {
+        data,
+        expiresAt: Date.now() + FINANCIAL_CACHE_TTL_MS,
+      });
+      return data;
+    })
+    .finally(() => {
+      financialOverviewInFlight.delete(timeframe);
+    });
+  financialOverviewInFlight.set(timeframe, promise);
+  return promise;
+}
+
+async function computeFinancialOverview(
   timeframe: "today" | "7d" | "30d" | "3m" | "1y" | "all" = "all"
 ): Promise<FinancialOverview> {
   const now = new Date();
@@ -213,30 +249,50 @@ export async function getFinancialOverview(
 
   const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-  // 1. Fetch all raw financial records concurrently
+  // 1. Fetch slim financial projections concurrently (no unused user/course joins)
   const [paymentOrders, subscriptions, enrollments, refunds] = await Promise.all([
     db.paymentOrder.findMany({
-      include: {
-        user: { select: { name: true, email: true } },
+      select: {
+        totalAmount: true,
+        gstAmount: true,
+        feeAmount: true,
+        paymentId: true,
+        orderId: true,
+        status: true,
+        metadata: true,
+        createdAt: true,
       },
       orderBy: { createdAt: "desc" },
     }),
     db.subscription.findMany({
-      include: {
-        user: { select: { name: true, email: true } },
+      select: {
+        totalAmount: true,
+        gstAmount: true,
+        feeAmount: true,
+        paymentId: true,
+        orderId: true,
+        status: true,
+        createdAt: true,
       },
       orderBy: { createdAt: "desc" },
     }),
     db.enrollment.findMany({
       where: { paidAmount: { gt: 0 } },
-      include: {
-        user: { select: { name: true, email: true } },
-        course: { select: { title: true, language: true } },
+      select: {
+        paidAmount: true,
+        paymentId: true,
+        createdAt: true,
       },
       orderBy: { createdAt: "desc" },
     }),
     db.paymentRefund.findMany({
       where: { status: "PROCESSED" },
+      select: {
+        paymentId: true,
+        orderId: true,
+        amount: true,
+        createdAt: true,
+      },
       orderBy: { createdAt: "desc" },
     }),
   ]);

@@ -1,9 +1,13 @@
 "use client";
 
 import React, { useState, useEffect, useMemo } from "react";
-import { useSession } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
+import {
+  getCachedAuthMe,
+  getSnapshotAuthMe,
+  invalidateAppClientStore,
+} from "@/lib/app-client-store";
 import {
   User, Lock, ShieldCheck, Check, Key, Eye, EyeOff,
   Save, Sparkles, CheckCircle2, RefreshCw, AlertTriangle, Menu
@@ -11,19 +15,19 @@ import {
 
 export default function SettingsPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const snapUser = getSnapshotAuthMe();
 
   const [activeTab, setActiveTab] = useState<"profile" | "security">("profile");
 
   // User Profile Form State
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [phone, setPhone] = useState("");
-  const [college, setCollege] = useState("");
-  const [department, setDepartment] = useState("");
-  const [currentYear, setCurrentYear] = useState("");
-  const [country, setCountry] = useState("United States");
-  const [role, setRole] = useState("Student");
+  const [name, setName] = useState(snapUser?.name || "");
+  const [email, setEmail] = useState(snapUser?.email || "");
+  const [phone, setPhone] = useState(snapUser?.phone || "");
+  const [college, setCollege] = useState(snapUser?.college || "");
+  const [department, setDepartment] = useState(snapUser?.department || "");
+  const [currentYear, setCurrentYear] = useState(snapUser?.currentYear || "");
+  const [country, setCountry] = useState(snapUser?.country || "United States");
+  const [role, setRole] = useState(snapUser?.role || "Student");
 
   // Security Form State
   const [currentPassword, setCurrentPassword] = useState("");
@@ -61,46 +65,36 @@ export default function SettingsPage() {
     return newPassword.length > 0 && confirmPassword.length > 0 && newPassword === confirmPassword;
   }, [newPassword, confirmPassword]);
 
-  // Load user data on mount
+  // Load user data on mount via coalesced client store
   useEffect(() => {
+    let active = true;
     async function loadUserData() {
       try {
-        const res = await fetch("/api/auth/me");
-        const json = await res.json();
-        if (res.ok && json.user) {
-          const u = json.user;
-          setName(u.name || "");
-          setEmail(u.email || "");
-          setPhone(u.phone || "");
-          setCollege(u.college || "");
-          setDepartment(u.department || "");
-          setCurrentYear(u.currentYear || "");
-          setCountry(u.country || "United States");
-          setRole(u.role || "Student");
+        const { status, user: u } = await getCachedAuthMe();
+        if (!active) return;
+        if (status === 401 || !u) {
+          router.replace("/auth");
+          return;
         }
+        setName(u.name || "");
+        setEmail(u.email || "");
+        setPhone(u.phone || "");
+        setCollege(u.college || "");
+        setDepartment(u.department || "");
+        setCurrentYear(u.currentYear || "");
+        setCountry(u.country || "United States");
+        setRole(u.role || "Student");
       } catch (err) {
         console.error("Failed to load user profile:", err);
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     }
-    if (!isPending) {
-      if (!session) {
-        // Fallback: verify server session before redirecting to avoid client-side race conditions
-        fetch("/api/auth/me")
-          .then((res) => {
-            if (!res.ok) {
-              router.push("/auth");
-            } else {
-              loadUserData();
-            }
-          })
-          .catch(() => router.push("/auth"));
-      } else {
-        loadUserData();
-      }
-    }
-  }, [session, isPending, router]);
+    void loadUserData();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,6 +116,7 @@ export default function SettingsPage() {
       const data = await res.json();
 
       if (res.ok && data.success) {
+        invalidateAppClientStore(["authMe", "dashboard"]);
         setSuccessMessage("Profile settings updated successfully!");
         setTimeout(() => setSuccessMessage(null), 4000);
       } else {
@@ -179,7 +174,7 @@ export default function SettingsPage() {
     }
   };
 
-  if (loading || isPending) {
+  if (loading) {
     return (
       <div className="h-screen bg-[var(--bg-primary)] flex items-center justify-center font-sans">
         <div className="flex flex-col items-center gap-3">

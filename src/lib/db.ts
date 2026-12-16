@@ -79,4 +79,3 @@ export const db: PrismaClient = new Proxy({} as PrismaClient, {
     return value;
   },
 });
-

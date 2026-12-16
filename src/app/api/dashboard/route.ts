@@ -79,13 +79,26 @@ export async function GET() {
       rawNotifications,
       todayLearningEvents
     ] = await Promise.all([
-      // 1. Course Enrollments with course & ordered chapters
+      // 1. Course Enrollments with course & slim ordered chapter metadata
       db.enrollment.findMany({
         where: { userId: user.id },
         include: {
           course: {
-            include: {
+            select: {
+              id: true,
+              title: true,
+              description: true,
+              level: true,
+              category: true,
+              language: true,
+              thumbnail: true,
+              rating: true,
               chapters: {
+                select: {
+                  id: true,
+                  title: true,
+                  orderNumber: true,
+                },
                 orderBy: { orderNumber: "asc" }
               }
             }
@@ -94,9 +107,15 @@ export async function GET() {
         orderBy: { createdAt: "desc" }
       }),
 
-      // 2. All user chapter progresses in a single query (eliminates 4+ redundant findMany calls)
+      // 2. All user chapter progresses (slim projection)
       db.chapterProgress.findMany({
         where: { userId: user.id },
+        select: {
+          chapterId: true,
+          isCompleted: true,
+          quizScore: true,
+          updatedAt: true,
+        },
         orderBy: { updatedAt: "desc" }
       }),
 
@@ -109,20 +128,34 @@ export async function GET() {
         orderBy: { createdAt: "desc" }
       }),
 
-      // 5. Activity logs spanning the full 12-week heatmap window (contains this week's activities too)
+      // 5. Activity logs spanning the full 12-week heatmap window (slim projection)
       db.activityLog.findMany({
         where: {
           userId: user.id,
           createdAt: { gte: startOfGrid }
         },
+        select: {
+          actionType: true,
+          metadata: true,
+          createdAt: true,
+        },
         orderBy: { createdAt: "asc" }
       }),
 
-      // 6. All courses catalog (served from in-memory curriculum cache with 60s TTL)
-      getCachedCurriculum("public_courses_catalog", async () => {
+      // 6. All courses catalog summary (distinct key prevents colliding with /api/courses)
+      getCachedCurriculum("public_courses_catalog_summary", async () => {
         return db.course.findMany({
           orderBy: { createdAt: "desc" },
-          include: { chapters: { orderBy: { orderNumber: "asc" } } }
+          select: {
+            id: true,
+            title: true,
+            description: true,
+            level: true,
+            category: true,
+            language: true,
+            thumbnail: true,
+            rating: true,
+          }
         });
       }, 60000),
 
@@ -141,6 +174,12 @@ export async function GET() {
             gte: startOfDay,
             lte: endOfDay
           }
+        },
+        select: {
+          eventType: true,
+          topic: true,
+          content: true,
+          createdAt: true,
         },
         orderBy: { createdAt: "asc" }
       })

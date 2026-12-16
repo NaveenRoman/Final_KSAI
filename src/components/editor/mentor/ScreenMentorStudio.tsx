@@ -159,6 +159,19 @@ export default function ScreenMentorStudio({
     isPaused,
     studentId: gateStatus.userRole ? "student-auth" : null,
     studentName: gateStatus.userName,
+    isStudentSpeaking: jarvisVoice.voiceState === "LISTENING" || jarvisVoice.voiceState === "INTERRUPTED",
+    onProactiveIntervention: (intervention) => {
+      if (jarvisVoice.isLiveGatewayConnected) {
+        const lang = jarvisVoice.selectedLanguage;
+        jarvisVoice.sendErrorAlert({
+          fingerprint: intervention.error.fingerprint,
+          summary: intervention.error.summary,
+          severity: intervention.error.severity,
+          announcement: intervention.announcementText[lang] || intervention.announcementText.en,
+          application: intervention.error.application,
+        });
+      }
+    },
     onMeaningfulChange: (detail) => {
       if (jarvisVoice.isLiveGatewayConnected) {
         jarvisVoice.sendContextUpdate(
@@ -299,13 +312,15 @@ export default function ScreenMentorStudio({
           });
         }
       } catch (err) {
-        console.warn("[ScreenMentor] Authorization check failed, falling back to local mode:", err);
+        console.warn("[ScreenMentor] Authorization check failed:", err);
         if (isMounted) {
-          // Allow in local development fallback
+          // Fail closed on status authorization check failure
           setGateStatus({
             loading: false,
-            allowed: true,
-            phase: "2.1",
+            allowed: false,
+            reason: "UNAUTHENTICATED",
+            message: "Unable to verify Screen Mentor authorization. Please sign in and retry.",
+            phase: "2.4",
           });
         }
       }

@@ -1,15 +1,18 @@
 "use client";
 
 import { authClient } from "@/lib/auth-client";
+import { clearAppClientStore } from "@/lib/app-client-store";
 
 /**
  * Universal client-side logout utility.
- * 1. Calls Better Auth client signOut to clear client store and session cache.
- * 2. Informs the server to destroy DB sessions and clear HTTP-only cookies.
- * 3. Purges localStorage and sessionStorage.
- * 4. Uses window.location.replace to redirect to /auth and eliminate back-button re-entry.
+ * 1. Clears shared client cache to prevent cross-user leakage.
+ * 2. Calls Better Auth client signOut to clear client store and session cache.
+ * 3. Informs the server to destroy DB sessions and clear HTTP-only cookies.
+ * 4. Purges localStorage and sessionStorage.
+ * 5. Uses window.location.replace to redirect to /auth and eliminate back-button re-entry.
  */
 export async function handleUserLogout(): Promise<void> {
+  clearAppClientStore();
   try {
     await authClient.signOut();
   } catch (clientErr) {

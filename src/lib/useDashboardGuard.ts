@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { UserRole, normalizeUserRole, getRoleDashboardPath, AuthContextUser } from "@/lib/roles";
+import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
 
 /**
  * Enforces role-based dashboard access on client components.
@@ -12,23 +13,33 @@ import { UserRole, normalizeUserRole, getRoleDashboardPath, AuthContextUser } fr
  */
 export function useDashboardGuard(allowedRoles: UserRole[]) {
   const router = useRouter();
-  const [currentUser, setCurrentUser] = useState<AuthContextUser | null>(null);
-  const [isAuthorized, setIsAuthorized] = useState(false);
+  const snap = getSnapshotAuthMe();
+  const snapNorm = snap ? normalizeUserRole(snap.role) : null;
+  const snapAllowed = Boolean(snap && snapNorm && allowedRoles.includes(snapNorm));
+
+  const [currentUser, setCurrentUser] = useState<AuthContextUser | null>(() =>
+    snapAllowed && snap && snapNorm
+      ? {
+          id: snap.id,
+          name: snap.name,
+          email: snap.email,
+          rawRole: snap.role,
+          role: snapNorm,
+          college: snap.college ?? null,
+          department: snap.department ?? null,
+          currentYear: snap.currentYear ?? null,
+        }
+      : null
+  );
+  const [isAuthorized, setIsAuthorized] = useState(snapAllowed);
 
   useEffect(() => {
     let active = true;
 
     async function verifySession() {
       try {
-        const res = await fetch("/api/auth/me");
-        if (res.status === 401 || !res.ok) {
-          router.replace("/auth");
-          return;
-        }
-
-        const json = await res.json();
-        const user = json?.user;
-        if (!user) {
+        const { status, user } = await getCachedAuthMe();
+        if (status === 401 || !user) {
           router.replace("/auth");
           return;
         }
@@ -48,9 +59,9 @@ export function useDashboardGuard(allowedRoles: UserRole[]) {
             email: user.email,
             rawRole: user.role,
             role: normRole,
-            college: user.college,
-            department: user.department,
-            currentYear: user.currentYear,
+            college: user.college ?? null,
+            department: user.department ?? null,
+            currentYear: user.currentYear ?? null,
           });
           setIsAuthorized(true);
         }

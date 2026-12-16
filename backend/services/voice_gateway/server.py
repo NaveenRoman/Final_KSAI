@@ -240,6 +240,11 @@ async def mentor_voice_socket(
                 muted = bool(event.get("muted", True))
                 session.set_muted(muted)
 
+            elif event_type == "set_language":
+                requested_lang = str(event.get("language") or "en").lower().strip()
+                if requested_lang in ("en", "te", "hi"):
+                    await session.set_language(requested_lang)
+
             elif event_type == "ping":
                 # Heartbeat keepalive
                 await websocket.send_json({"type": "pong", "timestamp": event.get("timestamp")})

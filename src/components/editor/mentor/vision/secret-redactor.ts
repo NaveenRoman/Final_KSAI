@@ -37,6 +37,18 @@ const SECRET_PATTERNS: SecretPattern[] = [
     regex: /\brzp_(?:test|live)_[0-9a-zA-Z]{14}\b/g,
     placeholder: "[REDACTED_RAZORPAY_KEY]",
   },
+  // AWS Access Keys
+  {
+    type: "API_KEY",
+    regex: /\bAKIA[0-9A-Z]{16}\b/g,
+    placeholder: "[REDACTED_AWS_KEY]",
+  },
+  // JSON Web Tokens (JWT)
+  {
+    type: "BEARER_TOKEN",
+    regex: /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g,
+    placeholder: "[REDACTED_JWT_TOKEN]",
+  },
   // Database Connection Strings (Postgres, Mongo, MySQL, Redis)
   {
     type: "CONNECTION_STRING",

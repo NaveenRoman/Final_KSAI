@@ -23,6 +23,21 @@ _TICKET_LOCK = threading.Lock()
 # Active in-memory ticket registry and consumed nonces for replay prevention
 _ACTIVE_TICKETS: dict[str, dict[str, Any]] = {}
 _CONSUMED_NONCES: dict[str, int] = {}
+MAX_TRACKED_TICKETS = 2000
+
+
+def _prune_expired(now: int) -> None:
+    expired_nonces = [n for n, exp in _CONSUMED_NONCES.items() if exp < now]
+    for n in expired_nonces:
+        _CONSUMED_NONCES.pop(n, None)
+    expired_tickets = [
+        t for t, p in _ACTIVE_TICKETS.items() if int(p.get("expires_at", 0)) < now
+    ]
+    for t in expired_tickets:
+        _ACTIVE_TICKETS.pop(t, None)
+    while len(_ACTIVE_TICKETS) > MAX_TRACKED_TICKETS:
+        oldest_ticket = next(iter(_ACTIVE_TICKETS))
+        _ACTIVE_TICKETS.pop(oldest_ticket, None)
 
 
 def generate_ticket(
@@ -57,8 +72,10 @@ def generate_ticket(
     ticket_raw = f"{payload_json}.{signature}"
     ticket_b64 = base64.urlsafe_b64encode(ticket_raw.encode("utf-8")).decode("ascii")
 
-    # Record in active cache
-    _ACTIVE_TICKETS[ticket_b64] = payload
+    # Record in active cache with lock & pruning
+    with _TICKET_LOCK:
+        _prune_expired(now)
+        _ACTIVE_TICKETS[ticket_b64] = payload
 
     return {
         "ticket": ticket_b64,
@@ -80,10 +97,8 @@ def validate_and_consume_ticket(ticket_b64: str) -> dict[str, Any] | None:
     now = int(time.time())
 
     with _TICKET_LOCK:
-        # 1. Prune expired nonces
-        expired_nonces = [n for n, exp in _CONSUMED_NONCES.items() if exp < now]
-        for n in expired_nonces:
-            _CONSUMED_NONCES.pop(n, None)
+        # 1. Prune expired nonces and tickets
+        _prune_expired(now)
 
         # 2. Cryptographic decode & verification
         try:

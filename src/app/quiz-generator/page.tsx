@@ -2,8 +2,14 @@
 
 import { useEffect, useMemo, useRef, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { motion } from "framer-motion";
+import {
+  getCachedAuthMe,
+  getCachedCoursesCatalog,
+  getCachedMyCourses,
+  getSnapshotAuthMe,
+  AuthMeUser,
+} from "@/lib/app-client-store";
 import {
   Play, ShieldCheck, Eye, Bookmark, Sparkles, RefreshCw,
   CheckCircle, HelpCircle, CalendarDays, BookOpen, Layers
@@ -30,9 +36,7 @@ function QuizGeneratorContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { notify } = useNotification();
-  const session = useSession();
-  const sessionUser = (session?.data as any)?.user ?? null;
-  const isPending = session?.isPending ?? false;
+  const [sessionUser, setSessionUser] = useState<AuthMeUser | null>(() => getSnapshotAuthMe());
 
   const [activeTab, setActiveTab] = useState<"builder" | "history">("builder");
   const [courses, setCourses] = useState<any[]>([]);
@@ -49,23 +53,30 @@ function QuizGeneratorContent() {
   const [retryModeActive, setRetryModeActive] = useState(false);
 
   useEffect(() => {
-    if (!isPending && sessionUser?.email) {
-      fetch(`/api/courses/my-courses?email=${encodeURIComponent(sessionUser.email)}`)
-        .then((r) => r.json())
-        .then((d) => setEnrollments(d.enrollments || []))
-        .catch(console.error);
-
-      fetch(`/api/courses`)
-        .then((r) => r.json())
-        .then((d) => setCourses(d.courses || []))
-        .catch(console.error);
-
-      fetch(`/api/practice/history`)
-        .then((r) => r.json())
-        .then((d) => setHistory(d.history || []))
-        .catch(() => setHistory([]));
+    let active = true;
+    async function loadInitial() {
+      const { status, user: authUser } = await getCachedAuthMe();
+      if (!active) return;
+      if (status === 401 || !authUser?.email) {
+        router.replace("/auth");
+        return;
+      }
+      setSessionUser(authUser);
+      const [myCoursesData, coursesList, historyData] = await Promise.all([
+        getCachedMyCourses(authUser.email).catch(() => ({ enrollments: [] })),
+        getCachedCoursesCatalog().catch(() => []),
+        fetch("/api/practice/history").then((r) => r.json()).catch(() => ({ history: [] })),
+      ]);
+      if (!active) return;
+      setEnrollments(myCoursesData?.enrollments || []);
+      setCourses(coursesList || []);
+      setHistory(historyData?.history || []);
     }
-  }, [isPending, sessionUser]);
+    void loadInitial();
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   useEffect(() => {
     if (selectedCourse) {

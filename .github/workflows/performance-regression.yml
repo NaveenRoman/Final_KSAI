@@ -1,0 +1,120 @@
+name: Phase 1 Performance & Stability Regression Gate
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, fix/phase1-performance-ci]
+
+jobs:
+  performance-regression:
+    name: Typecheck, Security, Scalability & Bundle Budgets
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: ksai_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - name: Install Chrome for cold production CDP benchmark
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          install-dependencies: true
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma SQLite client (for offline tests)
+        run: npx prisma generate --schema=prisma/schema.prisma
+
+      - name: Initialize isolated CI SQLite test database
+        env:
+          DATABASE_URL: file:./dev.db
+        run: |
+          npx prisma db push --schema=prisma/schema.prisma --skip-generate
+          npx --yes tsx prisma/seed.ts
+          node -e "const { PrismaClient } = require('./src/generated/client'); const db = new PrismaClient(); db.course.upsert({ where: { id: 'ci-course-1' }, update: {}, create: { id: 'ci-course-1', title: 'C Programming', description: 'CI test course', language: 'c', price: 0, instructor: 'KSAI', level: 'Beginner', category: 'Core', thumbnail: '/logo.png', duration: '4w', lessons: 1, chapters: { create: { id: 'ci-ch-1', orderNumber: 1, title: 'Topic 1', explanation: 'CI test', quizData: '[]', challenges: '[]' } } } }).then(() => db.\$disconnect());"
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Regression test suites
+        env:
+          DATABASE_URL: file:./dev.db
+        run: |
+          node scripts/verify-admin-suite.js
+          node scripts/test-challenge-evaluator-safety.js
+          node scripts/test-pipeline-unification.js
+
+      - name: Cache isolation, privacy & leak-prevention unit tests
+        run: node tests/performance/unit-and-cache.test.mjs
+
+      - name: Synthetic database scalability benchmark (100 / 1k / 10k students)
+        run: npm run test:performance:scalability
+
+      - name: Initialize ephemeral CI PostgreSQL schema & build
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          DIRECT_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
+          NODE_ENV: production
+        run: |
+          npx prisma generate --schema=prisma/schema.postgresql.prisma
+          npx prisma db push --schema=prisma/schema.postgresql.prisma --skip-generate
+          npm run build
+
+      - name: Verify Chrome & run cold + bundle performance budgets
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          DIRECT_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          KSAI_PROD_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
+        run: |
+          set -o pipefail
+          CHROME_PATH="${CHROME_PATH:-$(command -v chrome || command -v google-chrome || command -v chromium || command -v chromium-browser || true)}"
+          export CHROME_PATH
+          echo "Node=$(node -v) WebSocket=$(node -e 'console.log(typeof globalThis.WebSocket)')" | tee ci-bench-diagnostics.log
+          echo "Resolved CHROME_PATH=$CHROME_PATH" | tee -a ci-bench-diagnostics.log
+          "$CHROME_PATH" --version 2>&1 | tee -a ci-bench-diagnostics.log
+          node scripts/benchmark-performance.mjs --mode=fast --skip-dev 2>&1 | tee -a ci-bench-diagnostics.log
+
+      - name: Retain diagnostics on failure
+        if: failure()
+        run: |
+          echo "=== CI BENCHMARK DIAGNOSTICS ==="
+          [ -f ci-bench-diagnostics.log ] && cat ci-bench-diagnostics.log || echo "No ci-bench-diagnostics.log"
+          echo "=== PERF FAST REPORT ==="
+          [ -f .next/perf-fast-report.json ] && cat .next/perf-fast-report.json || echo "No .next/perf-fast-report.json"
+
+      - name: Upload CI benchmark diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-ci-diagnostics
+          path: |
+            ci-bench-diagnostics.log
+            .next/perf-fast-report.json
+          if-no-files-found: ignore

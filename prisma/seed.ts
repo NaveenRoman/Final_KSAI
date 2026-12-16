@@ -4,11 +4,17 @@ import bcrypt from "bcryptjs";
 const prisma = new PrismaClient();
 
 async function main() {
+  if (process.env.VERCEL_ENV === "production" || process.env.ALLOW_DEMO_SEED === "false") {
+    throw new Error("Refusing to seed demo credentials into a production environment.");
+  }
   console.log("🌱 Starting KnowledgeStream AI Institutional Database Seed...");
 
-  const defaultPassword = "Password@1234";
+  const defaultPassword = process.env.KSAI_SEED_DEFAULT_PASSWORD || "Password@1234";
   const defaultPasswordHash = await bcrypt.hash(defaultPassword, 10);
-  const adminPasswordHash = await bcrypt.hash("Admin@12345", 10);
+  const adminPasswordHash = await bcrypt.hash(
+    process.env.KSAI_SEED_ADMIN_PASSWORD || "Admin@12345",
+    10
+  );
 
   // 1. Seed College
   const collegeName = "KG Reddy College of Engineering & Technology";

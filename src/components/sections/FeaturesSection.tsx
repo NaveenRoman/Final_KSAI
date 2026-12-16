@@ -1,9 +1,42 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
-import { Feature3DCanvas, FeatureType } from "../canvas/Feature3DCanvas";
+import type { FeatureType } from "../canvas/Feature3DCanvas";
 import { ArrowUpRight } from "lucide-react";
+
+const Feature3DCanvas = dynamic(
+  () => import("../canvas/Feature3DCanvas").then((m) => m.Feature3DCanvas),
+  { ssr: false }
+);
+
+function ViewportFeatureCanvas({ type, color }: { type: FeatureType; color: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        setVisible(entries[0]?.isIntersecting ?? false);
+      },
+      { rootMargin: "200px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  return (
+    <div ref={ref} className="w-full h-full">
+      {visible ? <Feature3DCanvas type={type} color={color} /> : null}
+    </div>
+  );
+}
 
 interface FeatureCardProps {
   title: string;
@@ -107,8 +140,8 @@ export function FeaturesSection() {
             </div>
 
             {/* 3D Mini-Canvas */}
-            <div className="my-4 relative">
-              <Feature3DCanvas type={feature.type} color={feature.color} />
+            <div className="my-4 relative h-44">
+              <ViewportFeatureCanvas type={feature.type} color={feature.color} />
             </div>
 
             {/* Card Content */}

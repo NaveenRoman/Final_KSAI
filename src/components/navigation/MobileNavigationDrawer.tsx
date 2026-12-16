@@ -3,8 +3,13 @@
 import React, { useState, useEffect, useCallback } from "react";
 import Image from "next/image";
 import { useRouter, usePathname } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { handleUserLogout } from "@/lib/auth-logout";
+import {
+  getCachedAuthMe,
+  getCachedSubscriptionStatus,
+  getSnapshotAuthMe,
+  getSnapshotSubscription,
+} from "@/lib/app-client-store";
 import {
   Compass,
   LayoutDashboard,
@@ -132,7 +137,7 @@ export function MobileNavigationDrawer({
 }: MobileNavigationDrawerProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const { data: session } = useSession();
+  const snapshotUser = !userProfile ? getSnapshotAuthMe() : null;
 
   const [internalOpen, setInternalOpen] = useState(false);
   const isDrawerOpen = isOpen !== undefined ? isOpen : internalOpen;
@@ -194,25 +199,26 @@ export function MobileNavigationDrawer({
     if (onClose) onClose();
   }
 
-  // Fetch subscription if not provided via props
-  const [localSub, setLocalSub] = useState<typeof subscription | null>(null);
+  // Fetch subscription only when drawer is open and not provided via props
+  const [localSub, setLocalSub] = useState<typeof subscription | null>(() =>
+    subscription !== undefined ? subscription : getSnapshotSubscription()
+  );
   useEffect(() => {
-    if (subscription !== undefined) return;
+    if (subscription !== undefined || !isDrawerOpen) return;
 
     let active = true;
-    fetch("/api/subscription/status")
-      .then((res) => res.json())
+    getCachedSubscriptionStatus()
       .then((data) => {
-        if (active) setLocalSub(data);
+        if (active && data) setLocalSub(data);
       })
       .catch(() => {});
 
     return () => {
       active = false;
     };
-  }, [subscription]);
+  }, [subscription, isDrawerOpen]);
 
-  // Fetch user profile if not provided via props
+  // Fetch user profile only when drawer is open and not provided via props
   const [localProfile, setLocalProfile] = useState<{
     name: string;
     role: string;
@@ -221,53 +227,50 @@ export function MobileNavigationDrawer({
     levelProgressXp?: number;
     targetXp: number;
     image?: string | null;
-  } | null>(null);
+  } | null>(() =>
+    snapshotUser
+      ? {
+          name: snapshotUser.name,
+          role: snapshotUser.role,
+          level: snapshotUser.level ?? 1,
+          xp: snapshotUser.xp ?? 0,
+          levelProgressXp: snapshotUser.levelProgressXp ?? snapshotUser.xp ?? 0,
+          targetXp: snapshotUser.targetXp ?? 1000,
+          image: snapshotUser.image ?? null,
+        }
+      : null
+  );
 
   useEffect(() => {
-    if (userProfile) return;
+    if (userProfile || !isDrawerOpen) return;
 
-    const controller = new AbortController();
+    let active = true;
     async function loadProfile() {
       try {
-        const res = await fetch("/api/dashboard", {
-          signal: controller.signal,
-        });
-        if (!res.ok) return;
-        const data = await res.json();
-        if (data.success && data.user && !controller.signal.aborted) {
+        const { status, user } = await getCachedAuthMe();
+        if (active && status === 200 && user) {
           setLocalProfile({
-            name: data.user.name,
-            role: data.user.role,
-            level: data.user.level ?? 1,
-            xp: data.user.xp ?? 0,
-            levelProgressXp: data.user.levelProgressXp ?? data.user.xp ?? 0,
-            targetXp: data.user.targetXp ?? 1000,
-            image: data.user.image ?? null,
+            name: user.name,
+            role: user.role,
+            level: user.level ?? 1,
+            xp: user.xp ?? 0,
+            levelProgressXp: user.levelProgressXp ?? user.xp ?? 0,
+            targetXp: user.targetXp ?? 1000,
+            image: user.image ?? null,
           });
         }
       } catch {
-        // Ignored aborted fetches
+        // Ignored
       }
     }
 
     void loadProfile();
-    return () => controller.abort();
-  }, [userProfile]);
+    return () => {
+      active = false;
+    };
+  }, [userProfile, isDrawerOpen]);
 
-  const activeProfile =
-    userProfile ||
-    localProfile ||
-    (session?.user
-      ? {
-          name: session.user.name || "Student",
-          role: (session.user as { role?: string }).role || "Student",
-          level: 1,
-          xp: 0,
-          levelProgressXp: 0,
-          targetXp: 1000,
-          image: session.user.image || null,
-        }
-      : null);
+  const activeProfile = userProfile || localProfile;
 
   const activeSub = subscription !== undefined ? subscription : localSub;
   const userRole = activeProfile?.role ?? "Student";

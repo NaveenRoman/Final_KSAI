@@ -131,6 +131,8 @@ export default function FloatingMiniMentor({
     stopVoiceSession,
     interrupt,
     toggleMute,
+    toggleMicMute,
+    toggleSpeakerMute,
     changeLanguage,
     toggleProactiveAnnouncements,
     speakGuidance,
@@ -496,16 +498,16 @@ export default function FloatingMiniMentor({
             {proactiveAnnouncementsEnabled ? <Bell size={12} /> : <BellOff size={12} />}
           </button>
 
-          {/* Speaker / Mic Mute Toggle */}
+          {/* Speaker Output Mute Toggle */}
           <button
             type="button"
-            onClick={toggleMute}
+            onClick={toggleSpeakerMute}
             className={`p-1 rounded text-xs transition cursor-pointer ${
               isSpeakerMuted
                 ? "bg-red-500/20 text-red-400 border border-red-500/30"
                 : "text-slate-400 hover:text-white hover:bg-white/5"
             }`}
-            title={isSpeakerMuted ? "Unmute JARVIS Voice" : "Mute JARVIS Voice"}
+            title={isSpeakerMuted ? "Unmute JARVIS Speaker" : "Mute JARVIS Speaker"}
           >
             {isSpeakerMuted ? <VolumeX size={12} /> : <Volume2 size={12} />}
           </button>
@@ -650,10 +652,10 @@ export default function FloatingMiniMentor({
 
             <div className="flex items-center justify-between pt-1 border-t border-white/5">
               <div className="flex items-center gap-1.5">
-                {/* Voice Input Button */}
+                {/* Microphone Input Mute Toggle */}
                 <button
                   type="button"
-                  onClick={voiceState === "OFFLINE" ? startVoiceSession : toggleMute}
+                  onClick={voiceState === "OFFLINE" ? startVoiceSession : toggleMicMute}
                   className={`p-1 rounded-lg text-xs transition cursor-pointer flex items-center gap-1 ${
                     voiceState === "LISTENING"
                       ? "bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 animate-pulse"

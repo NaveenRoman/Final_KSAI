@@ -4,6 +4,7 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
 import { CheckCircle2, ArrowRight, Code2, BookOpen, Video, FileText, Sparkles, Home } from "lucide-react";
 import { Navbar } from "@/components/sections/Navbar";
+import { getCachedSubscriptionStatus, invalidateAppClientStore } from "@/lib/app-client-store";
 
 function SuccessContent() {
   const router = useRouter();
@@ -16,10 +17,10 @@ function SuccessContent() {
   const [subDetails, setSubDetails] = useState<any>(null);
 
   useEffect(() => {
-    fetch("/api/subscription/status")
-      .then((res) => res.json())
+    invalidateAppClientStore(["subscription", "myCourses", "dashboard"]);
+    getCachedSubscriptionStatus(true)
       .then((data) => {
-        if (data.hasActiveSubscription) {
+        if (data?.hasActiveSubscription) {
           setSubDetails(data.subscription);
         }
       })

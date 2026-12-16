@@ -3,9 +3,14 @@
 import React, { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
 import { RightAIPanel } from "@/components/dashboard/RightAIPanel";
+import {
+  getCachedAuthMe,
+  getCachedCoursesCatalog,
+  getCachedMyCourses,
+  getSnapshotAuthMe,
+} from "@/lib/app-client-store";
 import { Sparkles, BookOpen, Star, Clock, ShieldCheck, CheckCircle, X, ArrowRight, Menu } from "lucide-react";
 import { OFFICIAL_PLANS } from "@/lib/subscription-config";
 
@@ -89,18 +94,12 @@ const DEFAULT_PREVIEW_COURSE: CourseCatalogItem = {
 
 export default function ExploreCoursesCatalogPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
-
-  const user = useMemo<CatalogUser | null>(() => {
-    if (!session?.user) return null;
-    const sessionUser = session.user as SessionUserWithRole;
-    return {
-      id: sessionUser.id,
-      name: sessionUser.name ?? "",
-      email: sessionUser.email ?? "",
-      role: sessionUser.role ?? "Student",
-    };
-  }, [session]);
+  const [user, setUser] = useState<CatalogUser | null>(() => {
+    const snap = getSnapshotAuthMe();
+    return snap
+      ? { id: snap.id, name: snap.name ?? "", email: snap.email ?? "", role: snap.role ?? "Student" }
+      : null;
+  });
 
   const [activeTab, setActiveTab] = useState("Explore Courses");
   const [courses, setCourses] = useState<CourseCatalogItem[]>([]);
@@ -120,21 +119,13 @@ export default function ExploreCoursesCatalogPage() {
 
   const fetchCatalogAndEnrollments = useCallback(async (email: string) => {
     try {
-      const [coursesRes, enrollmentsRes] = await Promise.all([
-        fetch("/api/courses"),
-        fetch(`/api/courses/my-courses?email=${encodeURIComponent(email)}`)
+      const [coursesData, enrollmentsData] = await Promise.all([
+        getCachedCoursesCatalog(),
+        getCachedMyCourses(email),
       ]);
 
-      const coursesData = await coursesRes.json();
-      const enrollmentsData = await enrollmentsRes.json();
-
-      if (Array.isArray(coursesData)) {
-        setCourses(coursesData);
-      } else if (coursesData.success && Array.isArray(coursesData.courses)) {
-        setCourses(coursesData.courses);
-      }
-
-      if (enrollmentsData.enrollments) {
+      setCourses(coursesData);
+      if (enrollmentsData?.enrollments) {
         setEnrollments(enrollmentsData.enrollments);
       }
     } catch (err) {
@@ -149,40 +140,29 @@ export default function ExploreCoursesCatalogPage() {
 
   useEffect(() => {
     let active = true;
-    if (isPending) return;
-
-    if (session?.user) {
-      const email = session.user.email || "";
-      if (fetchedEmailRef.current !== email) {
-        fetchedEmailRef.current = email;
-        fetchCatalogAndEnrollments(email);
+    async function init() {
+      const { status, user: authUser } = await getCachedAuthMe();
+      if (!active) return;
+      if (status === 401 || !authUser?.email) {
+        router.replace("/auth");
+        return;
       }
-    } else {
-      // Fallback: verify server session before redirecting to avoid client-side race conditions
-      fetch("/api/auth/me")
-        .then((res) => {
-          if (!res.ok) {
-            if (active) router.push("/auth");
-            return null;
-          }
-          return res.json();
-        })
-        .then((data) => {
-          if (!active || !data?.user?.email) return;
-          const email = data.user.email;
-          if (fetchedEmailRef.current !== email) {
-            fetchedEmailRef.current = email;
-            fetchCatalogAndEnrollments(email);
-          }
-        })
-        .catch(() => {
-          if (active) router.push("/auth");
-        });
+      setUser({
+        id: authUser.id,
+        name: authUser.name ?? "",
+        email: authUser.email ?? "",
+        role: authUser.role ?? "Student",
+      });
+      if (fetchedEmailRef.current !== authUser.email) {
+        fetchedEmailRef.current = authUser.email;
+        await fetchCatalogAndEnrollments(authUser.email);
+      }
     }
+    void init();
     return () => {
       active = false;
     };
-  }, [session, isPending, router, fetchCatalogAndEnrollments]);
+  }, [router, fetchCatalogAndEnrollments]);
 
   const handleTabChange = (tab: string) => {
     setActiveTab(tab);

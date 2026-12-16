@@ -1,5 +1,7 @@
 "use client";
 
+import { invalidateAppClientStore } from "@/lib/app-client-store";
+
 /**
  * KnowledgeStream AI — Centralized Razorpay Checkout Utility
  *
@@ -75,11 +77,15 @@ export function loadRazorpayScript(): Promise<boolean> {
         resolve(true);
         return;
       }
-      existing.addEventListener("load", () => resolve(true));
-      existing.addEventListener("error", () => {
-        scriptLoadingPromise = null;
-        resolve(false);
-      });
+      existing.addEventListener("load", () => resolve(true), { once: true });
+      existing.addEventListener(
+        "error",
+        () => {
+          scriptLoadingPromise = null;
+          resolve(false);
+        },
+        { once: true }
+      );
       return;
     }
 
@@ -157,6 +163,7 @@ export async function openRazorpayCheckout(options: CheckoutOptions): Promise<vo
       options.onStateChange?.("success");
 
       if (enrollData.success) {
+        invalidateAppClientStore(["subscription", "myCourses", "dashboard"]);
         await options.onSuccess({
           paymentId: `free_test_${options.courseId || "service"}`,
           orderId: "",
@@ -238,6 +245,7 @@ export async function openRazorpayCheckout(options: CheckoutOptions): Promise<vo
 
           if (verifyRes.ok && verifyData.success && verifyData.verified) {
             isCheckoutActive = false;
+            invalidateAppClientStore(["subscription", "myCourses", "dashboard"]);
             options.onStateChange?.("success");
             await options.onSuccess({
               paymentId: response.razorpay_payment_id,

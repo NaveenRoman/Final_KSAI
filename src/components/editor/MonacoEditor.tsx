@@ -69,6 +69,26 @@ export default function MonacoEditorPanel() {
   const lastSpokenHashRef = useRef<string>("");
 
   useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
+      }
+      if (editorRef.current) {
+        try {
+          editorRef.current.dispose();
+        } catch {}
+        editorRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
     latestSessionIdRef.current = dictatorSessionId;
     lastSpokenHashRef.current = "";
   }, [dictatorSessionId]);

@@ -12,6 +12,7 @@ export interface JarvisLiveClientCallbacks {
   onTranscript: (text: string, isFinal: boolean, role: "user" | "assistant") => void;
   onInterrupted: () => void;
   onError: (error: string) => void;
+  onDisconnect?: (unexpected: boolean, reason?: string) => void;
 }
 
 export interface ConnectOptions {
@@ -27,9 +28,13 @@ export class JarvisLiveClient {
   private callbacks: JarvisLiveClientCallbacks;
   private state: JarvisVoiceState = "OFFLINE";
   private isConnected = false;
-  private isMuted = false;
+  private isMicMuted = false;
+  private isSpeakerMuted = false;
   private isPaused = false;
-  private pingInterval: any = null;
+  private intentionalDisconnect = false;
+  private pingInterval: ReturnType<typeof setInterval> | null = null;
+  private readyTimer: ReturnType<typeof setTimeout> | null = null;
+  private interruptTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(callbacks: JarvisLiveClientCallbacks) {
     this.callbacks = callbacks;
@@ -91,9 +96,10 @@ export class JarvisLiveClient {
       const fullUrl = `${targetWsUrl}?ticket=${encodeURIComponent(ticket)}`;
 
       // 2. Initialize Web Audio Streamer
+      this.intentionalDisconnect = false;
       this.pcmStreamer = new PCMStreamer({
         onAudioChunk: (pcmBuffer) => {
-          if (this.socket && this.socket.readyState === WebSocket.OPEN && !this.isMuted && !this.isPaused) {
+          if (this.socket && this.socket.readyState === WebSocket.OPEN && !this.isMicMuted && !this.isPaused) {
             this.socket.send(pcmBuffer);
           }
         },
@@ -153,12 +159,16 @@ export class JarvisLiveClient {
       };
 
       ws.onclose = (event: CloseEvent) => {
+        const wasIntentional = this.intentionalDisconnect;
         this.teardownSocket();
         if (event.code === 1008) {
           this.setState("ERROR");
-          this.callbacks.onError("Voice session authorization failed: " + (event.reason || "Invalid, expired, or rejected ticket."));
+          const authReason = "Voice session authorization failed: " + (event.reason || "Invalid, expired, or rejected ticket.");
+          this.callbacks.onError(authReason);
+          this.callbacks.onDisconnect?.(false, authReason);
         } else {
           this.setState("OFFLINE");
+          this.callbacks.onDisconnect?.(!wasIntentional, event.reason || undefined);
         }
       };
 
@@ -180,7 +190,9 @@ export class JarvisLiveClient {
       // Connected to original JARVIS Live runtime
       this.setState("CONNECTED");
       // Transition to LISTENING shortly after ready event unless speaking starts immediately
-      setTimeout(() => {
+      if (this.readyTimer) clearTimeout(this.readyTimer);
+      this.readyTimer = setTimeout(() => {
+        this.readyTimer = null;
         if (this.state === "CONNECTED") {
           this.setState("LISTENING");
         }
@@ -192,7 +204,7 @@ export class JarvisLiveClient {
       } else if (state === "THINKING") {
         this.setState("THINKING");
       } else if (state === "LISTENING") {
-        if (!this.isMuted && !this.isPaused) {
+        if (!this.isMicMuted && !this.isPaused) {
           this.setState("LISTENING");
         }
       } else if (state === "MUTED") {
@@ -221,8 +233,10 @@ export class JarvisLiveClient {
       this.pcmStreamer?.interrupt();
       this.callbacks.onInterrupted();
       this.setState("INTERRUPTED");
-      setTimeout(() => {
-        if (this.state === "INTERRUPTED" && !this.isMuted && !this.isPaused) {
+      if (this.interruptTimer) clearTimeout(this.interruptTimer);
+      this.interruptTimer = setTimeout(() => {
+        this.interruptTimer = null;
+        if (this.state === "INTERRUPTED" && !this.isMicMuted && !this.isPaused) {
           this.setState("LISTENING");
         }
       }, 1000);
@@ -316,40 +330,61 @@ export class JarvisLiveClient {
   }
 
   /**
-   * Instantly stops audio playback and tells JARVIS to halt output.
+   * Instantly halts audio playback and sends genuine barge-in signal to JARVIS Live.
    */
   public interrupt(): void {
-    this.pcmStreamer?.interrupt();
-    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({ type: "mute", muted: true }));
-      // Quick un-mute to resume listening
-      setTimeout(() => {
-        if (this.socket && this.socket.readyState === WebSocket.OPEN && !this.isMuted) {
-          this.socket.send(JSON.stringify({ type: "mute", muted: false }));
-        }
-      }, 50);
-    }
-    this.setState("LISTENING");
+    this.sendUserInterruption();
+    this.setState("INTERRUPTED");
+    if (this.interruptTimer) clearTimeout(this.interruptTimer);
+    this.interruptTimer = setTimeout(() => {
+      this.interruptTimer = null;
+      if (this.state === "INTERRUPTED" && !this.isMicMuted && !this.isPaused) {
+        this.setState("LISTENING");
+      }
+    }, 300);
   }
 
-  public setMuted(muted: boolean): void {
-    this.isMuted = muted;
+  public setLanguage(language: VoiceLanguage): void {
+    if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      this.socket.send(JSON.stringify({ type: "set_language", language }));
+    }
+  }
+
+  public setMicMuted(muted: boolean): void {
+    this.isMicMuted = muted;
     this.pcmStreamer?.setMicMuted(muted);
-    this.pcmStreamer?.setSpeakerMuted(muted);
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       this.socket.send(JSON.stringify({ type: "mute", muted }));
     }
-    this.setState(muted ? "MUTED" : "LISTENING");
+    this.setState(this.isPaused ? "PAUSED" : muted ? "MUTED" : "LISTENING");
+  }
+
+  public setSpeakerMuted(muted: boolean): void {
+    this.isSpeakerMuted = muted;
+    this.pcmStreamer?.setSpeakerMuted(muted);
+  }
+
+  public setMuted(muted: boolean): void {
+    this.setMicMuted(muted);
+    this.setSpeakerMuted(muted);
   }
 
   public setPaused(paused: boolean): void {
     this.isPaused = paused;
     this.pcmStreamer?.setPaused(paused);
-    this.setState(paused ? "PAUSED" : this.isMuted ? "MUTED" : "LISTENING");
+    this.setState(paused ? "PAUSED" : this.isMicMuted ? "MUTED" : "LISTENING");
   }
 
   private teardownSocket(): void {
     this.isConnected = false;
+    if (this.readyTimer) {
+      clearTimeout(this.readyTimer);
+      this.readyTimer = null;
+    }
+    if (this.interruptTimer) {
+      clearTimeout(this.interruptTimer);
+      this.interruptTimer = null;
+    }
     if (this.pingInterval) {
       clearInterval(this.pingInterval);
       this.pingInterval = null;
@@ -367,6 +402,7 @@ export class JarvisLiveClient {
   }
 
   public disconnect(): void {
+    this.intentionalDisconnect = true;
     this.teardownSocket();
     this.setState("OFFLINE");
   }

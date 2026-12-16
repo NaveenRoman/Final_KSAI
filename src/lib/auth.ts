@@ -24,21 +24,6 @@ export const auth = betterAuth({
       },
     },
   },
-  socialProviders: {
-    google: {
-      clientId: (process.env.GOOGLE_CLIENT_ID || "").trim().replace(/^["']|["']$/g, ""),
-      clientSecret: (process.env.GOOGLE_CLIENT_SECRET || "").trim().replace(/^["']|["']$/g, ""),
-      mapProfileToUser: async (profile) => {
-        // Enforce verified email requirement: unverified Google emails must never be linked or used
-        if (!profile.email_verified) {
-          throw new Error("GOOGLE_EMAIL_NOT_VERIFIED: Only verified Google email accounts can be linked or used to sign in.");
-        }
-        return {
-          emailVerified: true,
-        };
-      },
-    },
-  },
   user: {
     additionalFields: {
       phone: { type: "string", required: false },
@@ -60,11 +45,6 @@ export const auth = betterAuth({
   },
   account: {
     storeStateStrategy: "database",
-    accountLinking: {
-      enabled: true,
-      trustedProviders: ["google"],
-      requireLocalEmailVerified: false,
-    },
   },
   databaseHooks: {
     user: {
@@ -84,7 +64,9 @@ export const auth = betterAuth({
     },
   },
   baseURL:
-    (process.env.NODE_ENV === "production" || process.env.VERCEL === "1")
+    process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL
+      ? `https://${process.env.VERCEL_URL}`
+      : process.env.NODE_ENV === "production" || process.env.VERCEL === "1"
       ? "https://www.knowledgestreamai.com"
       : process.env.BETTER_AUTH_URL || process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
   trustedOrigins: [

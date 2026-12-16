@@ -17,7 +17,7 @@ export default async function AdminUsersPage({
   const page = Math.max(1, parseInt(pageParam || "1", 10));
   const pageSize = 30;
 
-  const whereClause: any = {};
+  const whereClause: Record<string, unknown> = {};
   if (roleFilter && roleFilter !== "all") {
     if (roleFilter === "student") {
       whereClause.role = { in: ["Student", "STUDENT", "User"] };
@@ -41,10 +41,7 @@ export default async function AdminUsersPage({
   const [
     users,
     totalCount,
-    studentsCount,
-    facultyCount,
-    collegeCount,
-    superAdminCount,
+    roleGroups,
     colleges,
   ] = await Promise.all([
     db.user.findMany({
@@ -65,15 +62,32 @@ export default async function AdminUsersPage({
       },
     }),
     db.user.count({ where: whereClause }),
-    db.user.count({ where: { role: { in: ["Student", "STUDENT", "User"] } } }),
-    db.user.count({ where: { role: { in: ["FACULTY", "Faculty", "Teacher", "HOD", "DEPARTMENT_ADMIN"] } } }),
-    db.user.count({ where: { role: { in: ["COLLEGE_ADMIN", "CollegeAdmin", "PRINCIPAL", "DIRECTOR"] } } }),
-    db.user.count({ where: { role: { in: ["SUPER_ADMIN", "SuperAdmin", "Admin", "ADMIN"] } } }),
+    db.user.groupBy({
+      by: ["role"],
+      _count: { _all: true },
+    }),
     db.college.findMany({
       select: { id: true, name: true, code: true },
       orderBy: { name: "asc" },
     }),
   ]);
+
+  const studentRoles = new Set(["Student", "STUDENT", "User"]);
+  const facultyRoles = new Set(["FACULTY", "Faculty", "Teacher", "HOD", "DEPARTMENT_ADMIN"]);
+  const collegeRoles = new Set(["COLLEGE_ADMIN", "CollegeAdmin", "PRINCIPAL", "DIRECTOR"]);
+  const adminRoles = new Set(["SUPER_ADMIN", "SuperAdmin", "Admin", "ADMIN"]);
+
+  let studentsCount = 0;
+  let facultyCount = 0;
+  let collegeCount = 0;
+  let superAdminCount = 0;
+  for (const grp of roleGroups) {
+    const c = grp._count._all;
+    if (studentRoles.has(grp.role)) studentsCount += c;
+    else if (facultyRoles.has(grp.role)) facultyCount += c;
+    else if (collegeRoles.has(grp.role)) collegeCount += c;
+    else if (adminRoles.has(grp.role)) superAdminCount += c;
+  }
 
   return (
     <AdminPageLayout

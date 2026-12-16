@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { db } from "@/lib/db";
@@ -59,7 +60,7 @@ export async function getAdminUser(req: Request) {
   }
 }
 
-export async function requireAdminPage() {
+export const requireAdminPage = cache(async () => {
   const reqHeaders = await headers();
   const sessionData = await auth.api.getSession({ headers: reqHeaders });
   let user = sessionData?.user ?? null;
@@ -99,4 +100,4 @@ export async function requireAdminPage() {
   }
 
   return dbUser;
-}
+});

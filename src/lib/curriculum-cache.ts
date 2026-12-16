@@ -1,8 +1,8 @@
 /**
- * KnowledgeStream AI — High-Performance In-Memory Curriculum Cache
+ * KnowledgeStream AI — High-Performance Bounded In-Memory Curriculum Cache
  *
  * Caches public static curriculum metadata (courses list, chapter outlines)
- * in memory with request coalescing and safe TTL invalidation.
+ * in memory with request coalescing, bounded entry eviction, and safe TTL invalidation.
  *
  * CRITICAL SAFETY:
  * - NEVER use this cache for sensitive user-specific data or session records.
@@ -18,6 +18,20 @@ const memoryCache = new Map<string, CacheEntry<unknown>>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
 
 const DEFAULT_TTL_MS = 60 * 1000; // 60 seconds
+const MAX_CACHE_ENTRIES = 100;
+
+function pruneAndEnforceLimit(now: number) {
+  for (const [k, entry] of memoryCache.entries()) {
+    if (entry.expiresAt <= now) {
+      memoryCache.delete(k);
+    }
+  }
+  while (memoryCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (!oldestKey) break;
+    memoryCache.delete(oldestKey);
+  }
+}
 
 export async function getCachedCurriculum<T>(
   key: string,
@@ -40,9 +54,11 @@ export async function getCachedCurriculum<T>(
   const promise = (async () => {
     try {
       const data = await fetcher();
+      const writeNow = Date.now();
+      pruneAndEnforceLimit(writeNow);
       memoryCache.set(key, {
         data,
-        expiresAt: Date.now() + ttlMs,
+        expiresAt: writeNow + ttlMs,
       });
       return data;
     } finally {

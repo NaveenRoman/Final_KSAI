@@ -39,14 +39,16 @@ export async function GET(req: Request) {
       );
     }
 
-    const dbUser = await db.user.findUnique({
-      where: { id: user.id },
-      select: { id: true, role: true },
-    });
+    const [dbUser, activeSub, courseProgress] = await Promise.all([
+      db.user.findUnique({
+        where: { id: user.id },
+        select: { id: true, role: true },
+      }),
+      getUserActiveSubscription(user.id),
+      getStudentCourseProgress(user.id).catch(() => null),
+    ]);
 
     const isAdmin = normalizeUserRole(dbUser?.role) === "SUPER_ADMIN";
-    const activeSub = await getUserActiveSubscription(user.id);
-    const courseProgress = await getStudentCourseProgress(user.id).catch(() => null);
 
     if (isAdmin) {
       return NextResponse.json({

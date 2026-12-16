@@ -31,12 +31,12 @@ export async function POST(req: Request) {
       );
     }
 
-    // Google/OAuth users without a set password
+    // OAuth/passwordless accounts without a set password must recover via verified email OTP
     if (!user.passwordHash) {
       return NextResponse.json(
         {
           error:
-            "This account was registered using Google. Please sign in using 'Continue with Google'.",
+            "This account does not have a password set yet. Please use 'Forgot Password?' below to set a password via verified email OTP.",
         },
         { status: 401 }
       );

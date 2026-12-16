@@ -2,37 +2,51 @@
 
 import React, { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useSession } from "@/lib/auth-client";
 import { TopNavbar } from "@/components/dashboard/TopNavbar";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
 import { RightAIPanel } from "@/components/dashboard/RightAIPanel";
 import { DashboardFooter } from "@/components/dashboard/DashboardFooter";
 import { Sparkles, Terminal, Code2, Cpu, MessageSquare } from "lucide-react";
+import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
 
 export default function CodenthraAIPage() {
   const router = useRouter();
-  const { data: session, isPending } = useSession();
+  const snapUser = getSnapshotAuthMe();
   const [user, setUser] = useState<{
     id: string;
     name: string;
     email: string;
     role: string;
-  } | null>(null);
+  } | null>(() =>
+    snapUser
+      ? {
+          id: snapUser.id,
+          name: snapUser.name ?? "",
+          email: snapUser.email ?? "",
+          role: snapUser.role ?? "Student",
+        }
+      : null
+  );
 
   useEffect(() => {
-    if (!isPending) {
-      if (session?.user) {
-        setUser({
-          id: (session.user as any).id,
-          name: session.user.name ?? "",
-          email: session.user.email ?? "",
-          role: (session.user as any).role ?? "Student",
-        });
-      } else {
-        router.push("/auth");
+    let active = true;
+    getCachedAuthMe().then(({ status, user: authUser }) => {
+      if (!active) return;
+      if (status === 401 || !authUser) {
+        router.replace("/auth");
+        return;
       }
-    }
-  }, [session, isPending, router]);
+      setUser({
+        id: authUser.id,
+        name: authUser.name ?? "",
+        email: authUser.email ?? "",
+        role: authUser.role ?? "Student",
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [router]);
 
   const handleTabChange = (_tab: string) => {
     // LeftSidebar handles global navigation directly

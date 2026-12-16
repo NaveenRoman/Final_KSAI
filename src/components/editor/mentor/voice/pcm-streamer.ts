@@ -141,7 +141,7 @@ export class PCMStreamer {
    * Plays a 24 kHz signed 16-bit Int16 PCM audio chunk received from JARVIS.
    */
   public playChunk(pcmBuffer: ArrayBuffer): void {
-    if (this.isSpeakerMuted || this.isPaused) {
+    if (this.isSpeakerMuted || this.isPaused || pcmBuffer.byteLength < 2) {
       return;
     }
 
@@ -151,10 +151,13 @@ export class PCMStreamer {
     }
 
     if (this.playbackContext.state === "suspended") {
-      this.playbackContext.resume();
+      this.playbackContext.resume().catch(() => {});
     }
 
-    const int16View = new Int16Array(pcmBuffer);
+    // Ensure byteLength is even for Int16Array alignment
+    const alignedLen = pcmBuffer.byteLength - (pcmBuffer.byteLength % 2);
+    if (alignedLen < 2) return;
+    const int16View = new Int16Array(pcmBuffer, 0, alignedLen / 2);
     const floatSamples = new Float32Array(int16View.length);
 
     for (let i = 0; i < int16View.length; i++) {
@@ -168,8 +171,11 @@ export class PCMStreamer {
     source.buffer = audioBuffer;
     source.connect(this.playbackContext.destination);
 
-    // Schedule chunk smoothly to avoid clicks / stutter
+    // Schedule chunk smoothly and cap drift to prevent stale multi-second audio buildup
     const currentTime = this.playbackContext.currentTime;
+    if (this.nextStartTime - currentTime > 2.5) {
+      this.nextStartTime = currentTime + 0.05;
+    }
     const startTime = Math.max(currentTime, this.nextStartTime);
     source.start(startTime);
 

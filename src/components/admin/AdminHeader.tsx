@@ -188,14 +188,6 @@ export function AdminHeader({
               className="flex items-center gap-2.5 p-1 sm:pl-2 sm:pr-3 rounded-xl hover:bg-slate-100 transition-all cursor-pointer group"
             >
               <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-600 flex items-center justify-center text-white font-bold text-xs shadow-sm overflow-hidden ring-2 ring-slate-200 group-hover:ring-blue-500 transition-all">
-                <img
-                  src="/images/admin_avatar.png"
-                  alt={adminName}
-                  className="w-full h-full object-cover"
-                  onError={(e) => {
-                    (e.target as HTMLElement).style.display = "none";
-                  }}
-                />
                 <span className="text-white font-bold">BN</span>
               </div>
               <div className="hidden lg:block text-left">

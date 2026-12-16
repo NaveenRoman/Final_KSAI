@@ -1,5 +1,4 @@
 import { db } from "@/lib/db";
-import { getStudentCourseProgress } from "@/lib/subscription-service";
 import { resolveSubjectLabel } from "@/lib/subscription-config";
 import {
   SubscriptionItem,
@@ -53,80 +52,159 @@ export async function getAdminSubscriptionsData(
     dateFilter = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
   }
 
-  // 2. Fetch all subscriptions with relations
-  const allSubs = await db.subscription.findMany({
-    where: dateFilter ? { createdAt: { gte: dateFilter } } : undefined,
-    include: {
-      user: {
-        select: {
-          id: true,
-          name: true,
-          email: true,
-          role: true,
-          createdAt: true,
+  // 2. Fetch subscription rows (courses loaded once; heavy order/progress hydration scoped to paginated page)
+  const [allSubs, allCourses] = await Promise.all([
+    db.subscription.findMany({
+      where: dateFilter ? { createdAt: { gte: dateFilter } } : undefined,
+      include: {
+        user: {
+          select: {
+            id: true,
+            name: true,
+            email: true,
+            role: true,
+            createdAt: true,
+          },
         },
       },
-    },
-    orderBy: { createdAt: "desc" },
+      orderBy: { createdAt: "desc" },
+    }),
+    db.course.findMany({
+      select: {
+        id: true,
+        title: true,
+        language: true,
+        chapters: { select: { id: true } },
+      },
+    }),
+  ]);
+
+  // 3. Compute effective status, summary stats, and apply filters BEFORE hydrating page items
+  const userSubsMap = new Map<string, typeof allSubs>();
+  let activeCount = 0;
+  let expiredCount = 0;
+  let proCount = 0;
+  let basicCount = 0;
+  let totalRevenue = 0;
+
+  const resolveStatus = (sub: typeof allSubs[number]): "ACTIVE" | "EXPIRED" | "UPGRADED" | "CANCELLED" => {
+    if (sub.status === "CANCELLED") return "CANCELLED";
+    if (sub.status === "UPGRADED") return "UPGRADED";
+    if (new Date(sub.endDate) < now || sub.status === "EXPIRED") return "EXPIRED";
+    return "ACTIVE";
+  };
+
+  for (const sub of allSubs) {
+    const list = userSubsMap.get(sub.userId) || [];
+    list.push(sub);
+    userSubsMap.set(sub.userId, list);
+
+    const eff = resolveStatus(sub);
+    if (eff === "ACTIVE") activeCount++;
+    else if (eff === "EXPIRED") expiredCount++;
+    if (sub.plan === "PRO") proCount++;
+    else if (sub.plan === "BASIC") basicCount++;
+    totalRevenue += sub.totalAmount || 0;
+  }
+
+  const totalCount = allSubs.length;
+  const planFilterUpper = plan.toUpperCase();
+  const statusFilterUpper = status.toUpperCase();
+  const cleanSearch = search.trim().toLowerCase();
+
+  const filteredSubs = allSubs.filter((sub) => {
+    if (plan !== "ALL" && sub.plan !== planFilterUpper) return false;
+    if (status !== "ALL" && resolveStatus(sub) !== statusFilterUpper) return false;
+    if (cleanSearch) {
+      const nameMatch = (sub.user?.name || "").toLowerCase().includes(cleanSearch);
+      const emailMatch = (sub.user?.email || "").toLowerCase().includes(cleanSearch);
+      const idMatch = sub.userId.toLowerCase().includes(cleanSearch);
+      const orderMatch = (sub.orderId || "").toLowerCase().includes(cleanSearch);
+      const payMatch = (sub.paymentId || "").toLowerCase().includes(cleanSearch);
+      if (!nameMatch && !emailMatch && !idMatch && !orderMatch && !payMatch) return false;
+    }
+    return true;
   });
 
-  // 3. Collect linked payment orders for metadata
-  const orderIds = allSubs.map((s) => s.orderId).filter(Boolean) as string[];
-  const paymentIds = allSubs.map((s) => s.paymentId).filter(Boolean) as string[];
+  const totalFiltered = filteredSubs.length;
+  const totalPages = Math.ceil(totalFiltered / pageSize) || 1;
+  const pagedSubs = filteredSubs.slice((page - 1) * pageSize, page * pageSize);
 
-  const paymentOrders = await db.paymentOrder.findMany({
-    where: {
-      OR: [
-        ...(orderIds.length > 0 ? [{ orderId: { in: orderIds } }] : []),
-        ...(paymentIds.length > 0 ? [{ paymentId: { in: paymentIds } }] : []),
-      ],
-    },
-  });
+  // 4. Hydrate paymentOrders and completed chapterProgresses ONLY for the paginated slice (O(pageSize))
+  const pagedUserIds = Array.from(new Set(pagedSubs.map((s) => s.userId)));
+  const pagedFamilySubs = pagedSubs.flatMap((s) => userSubsMap.get(s.userId) || [s]);
+  const pagedOrderIds = Array.from(new Set(pagedFamilySubs.map((s) => s.orderId).filter(Boolean) as string[]));
+  const pagedPaymentIds = Array.from(new Set(pagedFamilySubs.map((s) => s.paymentId).filter(Boolean) as string[]));
 
-  const orderMap = new Map<string, typeof paymentOrders[0]>();
+  const [paymentOrders, pagedCompletedProgresses] = await Promise.all([
+    pagedOrderIds.length > 0 || pagedPaymentIds.length > 0
+      ? db.paymentOrder.findMany({
+          where: {
+            OR: [
+              ...(pagedOrderIds.length > 0 ? [{ orderId: { in: pagedOrderIds } }] : []),
+              ...(pagedPaymentIds.length > 0 ? [{ paymentId: { in: pagedPaymentIds } }] : []),
+            ],
+          },
+          select: {
+            orderId: true,
+            paymentId: true,
+            receipt: true,
+            status: true,
+            metadata: true,
+          },
+        })
+      : [],
+    pagedUserIds.length > 0
+      ? db.chapterProgress.findMany({
+          where: {
+            userId: { in: pagedUserIds },
+            isCompleted: true,
+          },
+          select: { userId: true, chapterId: true },
+        })
+      : [],
+  ]);
+
+  const orderMap = new Map<string, typeof paymentOrders[number]>();
   paymentOrders.forEach((po) => {
     if (po.orderId) orderMap.set(po.orderId, po);
     if (po.paymentId) orderMap.set(po.paymentId, po);
   });
 
-  // 4. Group subscriptions by userId for renewal history
-  const userSubsMap = new Map<string, typeof allSubs>();
-  allSubs.forEach((s) => {
-    const list = userSubsMap.get(s.userId) || [];
-    list.push(s);
-    userSubsMap.set(s.userId, list);
-  });
-
-  // 5. Pre-fetch courses for subject label mapping
-  const allCourses = await db.course.findMany({
-    select: { id: true, title: true, language: true },
-  });
   const courseIdMap = new Map(allCourses.map((c) => [c.id, c]));
+  const userCompletedChaptersMap = new Map<string, Set<string>>();
+  for (const cp of pagedCompletedProgresses) {
+    let set = userCompletedChaptersMap.get(cp.userId);
+    if (!set) {
+      set = new Set<string>();
+      userCompletedChaptersMap.set(cp.userId, set);
+    }
+    set.add(cp.chapterId);
+  }
 
-  // 6. Enrich each subscription record
-  const enrichedList: SubscriptionItem[] = await Promise.all(
-    allSubs.map(async (sub) => {
+  // 5. Enrich only the current page (max pageSize rows)
+  const paginated: SubscriptionItem[] = pagedSubs.map((sub) => {
       const po =
         (sub.orderId ? orderMap.get(sub.orderId) : null) ||
         (sub.paymentId ? orderMap.get(sub.paymentId) : null);
 
-      let metadata: any = {};
+      let metadata: {
+        courseIds?: string[];
+        subject?: string;
+        targetCourse?: string;
+        isUpgrade?: boolean;
+        previousSubscriptionId?: string;
+        unusedCredit?: number;
+        originalBasicTotal?: number;
+        upgradeExplanation?: string;
+      } = {};
       if (po?.metadata) {
         try {
           metadata = JSON.parse(po.metadata);
         } catch {}
       }
 
-      // Determine effective live status
-      const isPastEnd = new Date(sub.endDate) < now;
-      let computedStatus: "ACTIVE" | "EXPIRED" | "UPGRADED" | "CANCELLED" = "ACTIVE";
-      if (sub.status === "CANCELLED") {
-        computedStatus = "CANCELLED";
-      } else if (sub.status === "UPGRADED") {
-        computedStatus = "UPGRADED";
-      } else if (isPastEnd || sub.status === "EXPIRED") {
-        computedStatus = "EXPIRED";
-      }
+      const computedStatus = resolveStatus(sub);
 
       const msRemaining = new Date(sub.endDate).getTime() - now.getTime();
       const daysRemaining =
@@ -134,9 +212,8 @@ export async function getAdminSubscriptionsData(
           ? Math.max(0, Math.ceil(msRemaining / (1000 * 60 * 60 * 24)))
           : 0;
 
-      // Resolve purchased subjects/courses
       let subjects: string[] = [];
-      let courseTitles: string[] = [];
+      const courseTitles: string[] = [];
 
       if (Array.isArray(metadata.courseIds) && metadata.courseIds.length > 0) {
         metadata.courseIds.forEach((cid: string) => {
@@ -156,15 +233,45 @@ export async function getAdminSubscriptionsData(
 
       subjects = Array.from(new Set(subjects));
 
-      // Course completion progress
-      const courseProgress = await getStudentCourseProgress(sub.userId, metadata.courseIds).catch(() => ({
-        overallPercentage: 0,
-        completedChaptersCount: 0,
-        totalChaptersCount: 0,
-        courses: [],
-      }));
+      const targetCourseIds: string[] | undefined =
+        Array.isArray(metadata.courseIds) && metadata.courseIds.length > 0
+          ? metadata.courseIds
+          : undefined;
+      const relevantCourses = targetCourseIds
+        ? allCourses.filter((c) => targetCourseIds.includes(c.id))
+        : allCourses;
+      const completedSet = userCompletedChaptersMap.get(sub.userId);
 
-      // Renewal history: other subscriptions belonging to the same student
+      let totalChaptersCount = 0;
+      let completedChaptersCount = 0;
+      const courseDetails = relevantCourses.map((course) => {
+        const courseChapters = course.chapters.length;
+        const completedInCourse = completedSet
+          ? course.chapters.filter((ch) => completedSet.has(ch.id)).length
+          : 0;
+        totalChaptersCount += courseChapters;
+        completedChaptersCount += completedInCourse;
+        return {
+          courseId: course.id,
+          title: course.title,
+          language: course.language,
+          progressPercentage:
+            courseChapters > 0 ? Math.round((completedInCourse / courseChapters) * 100) : 0,
+          completedChapters: completedInCourse,
+          totalChapters: courseChapters,
+        };
+      });
+
+      const courseProgress = {
+        overallPercentage:
+          totalChaptersCount > 0
+            ? Math.round((completedChaptersCount / totalChaptersCount) * 100)
+            : 0,
+        completedChaptersCount,
+        totalChaptersCount,
+        courses: courseDetails,
+      };
+
       const siblingSubs = (userSubsMap.get(sub.userId) || []).filter((s) => s.id !== sub.id);
       const renewalHistory = siblingSubs.map((sib) => {
         const sibPo =
@@ -184,7 +291,6 @@ export async function getAdminSubscriptionsData(
         };
       });
 
-      // Upgrade history
       const upgradeHistory = metadata.isUpgrade
         ? {
             isUpgrade: true,
@@ -227,45 +333,7 @@ export async function getAdminSubscriptionsData(
         upgradeHistory,
         isLivePayment: Boolean(sub.paymentId && sub.paymentId.startsWith("pay_")),
       };
-    })
-  );
-
-  // 7. Summary metrics before filtering
-  const totalCount = enrichedList.length;
-  const activeCount = enrichedList.filter((s) => s.status === "ACTIVE").length;
-  const expiredCount = enrichedList.filter((s) => s.status === "EXPIRED").length;
-  const proCount = enrichedList.filter((s) => s.plan === "PRO").length;
-  const basicCount = enrichedList.filter((s) => s.plan === "BASIC").length;
-  const totalRevenue = enrichedList.reduce((acc, s) => acc + (s.totalAmount || 0), 0);
-
-  // 8. Apply client filters
-  let filtered = enrichedList;
-
-  if (plan !== "ALL") {
-    filtered = filtered.filter((s) => s.plan === plan.toUpperCase());
-  }
-
-  if (status !== "ALL") {
-    filtered = filtered.filter((s) => s.status === status.toUpperCase());
-  }
-
-  const cleanSearch = search.trim().toLowerCase();
-  if (cleanSearch) {
-    filtered = filtered.filter((s) => {
-      const nameMatch = s.studentName.toLowerCase().includes(cleanSearch);
-      const emailMatch = s.studentEmail.toLowerCase().includes(cleanSearch);
-      const idMatch = s.userId.toLowerCase().includes(cleanSearch);
-      const orderMatch = (s.orderId || "").toLowerCase().includes(cleanSearch);
-      const payMatch = (s.paymentId || "").toLowerCase().includes(cleanSearch);
-      const subjectMatch = s.subjects.some((sub) => sub.toLowerCase().includes(cleanSearch));
-      return nameMatch || emailMatch || idMatch || orderMatch || payMatch || subjectMatch;
     });
-  }
-
-  // 9. Paginate
-  const totalFiltered = filtered.length;
-  const totalPages = Math.ceil(totalFiltered / pageSize) || 1;
-  const paginated = filtered.slice((page - 1) * pageSize, page * pageSize);
 
   return {
     subscriptions: paginated,

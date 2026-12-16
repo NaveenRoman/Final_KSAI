@@ -55,6 +55,8 @@ export function useJarvisVoice({
   const adapterRef = useRef<JarvisVoiceAdapter | null>(null);
   const liveClientRef = useRef<JarvisLiveClient | null>(null);
   const [isLiveGatewayConnected, setIsLiveGatewayConnected] = useState<boolean>(false);
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
+  const [reconnectAttempts, setReconnectAttempts] = useState<number>(0);
   const announcerRef = useRef<SpeechAnnouncerGuard>(
     new SpeechAnnouncerGuard(announcementOptions)
   );
@@ -62,7 +64,21 @@ export function useJarvisVoice({
   // Session-level flags to prevent repeated greetings on re-renders
   const hasGreetedRef = useRef<boolean>(false);
   const isSessionActiveRef = useRef<boolean>(false);
+  const isConnectingRef = useRef<boolean>(false);
   const hasExplicitlyStoppedRef = useRef<boolean>(false);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const interruptResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptsRef = useRef<number>(0);
+  const isSharingRef = useRef<boolean>(isSharing);
+  const consentGrantedRef = useRef<boolean>(consentGranted !== undefined ? consentGranted : true);
+
+  useEffect(() => {
+    isSharingRef.current = isSharing;
+  }, [isSharing]);
+
+  useEffect(() => {
+    consentGrantedRef.current = consentGranted !== undefined ? consentGranted : true;
+  }, [consentGranted]);
 
   // State
   const [sessionState, setSessionState] = useState<VoiceSessionState>({
@@ -117,17 +133,23 @@ export function useJarvisVoice({
     return adapterRef.current;
   }, [sessionState.selectedLanguage]);
 
-  // Synchronize pause state with adapter
+  // Synchronize pause state with adapter & live gateway
   useEffect(() => {
     if (adapterRef.current) {
       adapterRef.current.setPaused(isPaused);
     }
+    if (liveClientRef.current) {
+      liveClientRef.current.setPaused(isPaused);
+    }
   }, [isPaused]);
 
-  // Synchronize mute state with adapter
+  // Synchronize speaker mute state with adapter & live gateway
   useEffect(() => {
     if (adapterRef.current) {
       adapterRef.current.setMuted(sessionState.isSpeakerMuted);
+    }
+    if (liveClientRef.current) {
+      liveClientRef.current.setSpeakerMuted(sessionState.isSpeakerMuted);
     }
   }, [sessionState.isSpeakerMuted]);
 
@@ -189,12 +211,17 @@ export function useJarvisVoice({
   /**
    * Activates JARVIS Voice session (handles permissions & initial greeting).
    */
-  const startVoiceSession = useCallback(async () => {
-    // Duplicate session guard
-    if (isSessionActiveRef.current) {
+  const startVoiceSession = useCallback(async (): Promise<boolean> => {
+    // Duplicate / concurrent session guard
+    if (isSessionActiveRef.current || isConnectingRef.current) {
       return true;
     }
 
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    isConnectingRef.current = true;
     hasExplicitlyStoppedRef.current = false;
     setSessionState((prev) => ({ ...prev, errorMessage: null }));
 
@@ -229,7 +256,9 @@ export function useJarvisVoice({
             ...prev,
             voiceState: "INTERRUPTED",
           }));
-          setTimeout(() => {
+          if (interruptResetTimerRef.current) clearTimeout(interruptResetTimerRef.current);
+          interruptResetTimerRef.current = setTimeout(() => {
+            interruptResetTimerRef.current = null;
             setSessionState((prev) =>
               prev.voiceState === "INTERRUPTED" ? { ...prev, voiceState: "LISTENING" } : prev
             );
@@ -238,6 +267,41 @@ export function useJarvisVoice({
         onError: (err) => {
           console.warn("[useJarvisVoice] Live gateway notice:", err);
           setSessionState((prev) => ({ ...prev, errorMessage: err }));
+        },
+        onDisconnect: (unexpected, reason) => {
+          isSessionActiveRef.current = false;
+          setIsLiveGatewayConnected(false);
+          liveClientRef.current = null;
+
+          if (
+            unexpected &&
+            isSharingRef.current &&
+            consentGrantedRef.current &&
+            !hasExplicitlyStoppedRef.current &&
+            reconnectAttemptsRef.current < 3
+          ) {
+            const nextAttempt = reconnectAttemptsRef.current + 1;
+            reconnectAttemptsRef.current = nextAttempt;
+            setReconnectAttempts(nextAttempt);
+            setIsReconnecting(true);
+            setSessionState((prev) => ({
+              ...prev,
+              voiceState: "CONNECTING",
+              errorMessage: `Voice connection interrupted. Reconnecting (${nextAttempt}/3)...`,
+            }));
+            reconnectTimerRef.current = setTimeout(() => {
+              reconnectTimerRef.current = null;
+              void startVoiceSession();
+            }, nextAttempt * 1500);
+          } else {
+            setIsReconnecting(false);
+            if (unexpected && reason) {
+              setSessionState((prev) => ({
+                ...prev,
+                errorMessage: prev.errorMessage || `Voice disconnected: ${reason}`,
+              }));
+            }
+          }
         },
       });
 
@@ -251,6 +315,9 @@ export function useJarvisVoice({
         liveClientRef.current = liveClient;
         isSessionActiveRef.current = true;
         hasGreetedRef.current = true;
+        reconnectAttemptsRef.current = 0;
+        setReconnectAttempts(0);
+        setIsReconnecting(false);
         setIsLiveGatewayConnected(true);
         setSessionState((prev) => ({
           ...prev,
@@ -260,6 +327,7 @@ export function useJarvisVoice({
         }));
         return true;
       } else {
+        setIsReconnecting(false);
         setSessionState((prev) => ({
           ...prev,
           voiceState: "ERROR",
@@ -269,12 +337,15 @@ export function useJarvisVoice({
       }
     } catch (e: any) {
       console.warn("[useJarvisVoice] Voice initialization error:", e);
+      setIsReconnecting(false);
       setSessionState((prev) => ({
         ...prev,
         voiceState: "ERROR",
         errorMessage: e.message || "Failed to initialize JARVIS voice session",
       }));
       return false;
+    } finally {
+      isConnectingRef.current = false;
     }
   }, [studentName, ideResult.ideName, sessionState.selectedLanguage]);
 
@@ -284,7 +355,19 @@ export function useJarvisVoice({
   const stopVoiceSession = useCallback(() => {
     hasExplicitlyStoppedRef.current = true;
     isSessionActiveRef.current = false;
+    isConnectingRef.current = false;
+    reconnectAttemptsRef.current = 0;
+    setReconnectAttempts(0);
+    setIsReconnecting(false);
     setIsLiveGatewayConnected(false);
+    if (reconnectTimerRef.current) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+    if (interruptResetTimerRef.current) {
+      clearTimeout(interruptResetTimerRef.current);
+      interruptResetTimerRef.current = null;
+    }
     if (liveClientRef.current) {
       liveClientRef.current.disconnect();
       liveClientRef.current = null;
@@ -314,11 +397,46 @@ export function useJarvisVoice({
   }, []);
 
   /**
-   * Toggles microphone/speaker mute.
+   * Toggles microphone mute independently.
+   */
+  const toggleMicMute = useCallback(() => {
+    setSessionState((prev) => {
+      const nextMicMuted = !prev.isMicMuted;
+      if (liveClientRef.current) {
+        liveClientRef.current.setMicMuted(nextMicMuted);
+      }
+      return {
+        ...prev,
+        isMicMuted: nextMicMuted,
+      };
+    });
+  }, []);
+
+  /**
+   * Toggles speaker audio output mute independently.
+   */
+  const toggleSpeakerMute = useCallback(() => {
+    setSessionState((prev) => {
+      const nextSpeakerMuted = !prev.isSpeakerMuted;
+      if (liveClientRef.current) {
+        liveClientRef.current.setSpeakerMuted(nextSpeakerMuted);
+      }
+      if (adapterRef.current) {
+        adapterRef.current.setMuted(nextSpeakerMuted);
+      }
+      return {
+        ...prev,
+        isSpeakerMuted: nextSpeakerMuted,
+      };
+    });
+  }, []);
+
+  /**
+   * Toggles both microphone & speaker mute (backward-compatible helper).
    */
   const toggleMute = useCallback(() => {
     setSessionState((prev) => {
-      const nextMuted = !prev.isSpeakerMuted;
+      const nextMuted = !(prev.isMicMuted || prev.isSpeakerMuted);
       if (liveClientRef.current) {
         liveClientRef.current.setMuted(nextMuted);
       }
@@ -334,11 +452,14 @@ export function useJarvisVoice({
   }, []);
 
   /**
-   * Changes the active language (English, Telugu, Hindi).
+   * Changes the active language (English, Telugu, Hindi) across both adapter and live gateway.
    */
   const changeLanguage = useCallback(
     (lang: VoiceLanguage) => {
       setSessionState((prev) => ({ ...prev, selectedLanguage: lang }));
+      if (liveClientRef.current) {
+        liveClientRef.current.setLanguage(lang);
+      }
       if (adapterRef.current) {
         adapterRef.current.setLanguage(lang);
       }
@@ -488,9 +609,22 @@ export function useJarvisVoice({
     }
   }, [isSharing, autoStart, consentGranted, sessionState.voiceState, startVoiceSession, stopVoiceSession]);
 
-  // Teardown on unmount
+  // Teardown on unmount — release WebSocket, microphone stream, AudioContexts, and timers
   useEffect(() => {
     return () => {
+      hasExplicitlyStoppedRef.current = true;
+      if (reconnectTimerRef.current) {
+        clearTimeout(reconnectTimerRef.current);
+        reconnectTimerRef.current = null;
+      }
+      if (interruptResetTimerRef.current) {
+        clearTimeout(interruptResetTimerRef.current);
+        interruptResetTimerRef.current = null;
+      }
+      if (liveClientRef.current) {
+        liveClientRef.current.disconnect();
+        liveClientRef.current = null;
+      }
       if (adapterRef.current) {
         adapterRef.current.dispose();
         adapterRef.current = null;
@@ -519,6 +653,21 @@ export function useJarvisVoice({
     []
   );
 
+  const sendErrorAlert = useCallback(
+    (error: {
+      fingerprint: string;
+      summary: string;
+      severity: string;
+      announcement: string;
+      application: string;
+    }) => {
+      if (liveClientRef.current) {
+        liveClientRef.current.sendErrorAlert(error);
+      }
+    },
+    []
+  );
+
   const sendTextQuery = useCallback((content: string) => {
     if (liveClientRef.current) {
       liveClientRef.current.sendTextQuery(content);
@@ -530,6 +679,8 @@ export function useJarvisVoice({
     isMicMuted: sessionState.isMicMuted,
     isSpeakerMuted: sessionState.isSpeakerMuted,
     isLiveGatewayConnected,
+    isReconnecting,
+    reconnectAttempts,
     selectedLanguage: sessionState.selectedLanguage,
     transcript: sessionState.transcript,
     lastSpokenText: sessionState.lastSpokenText,
@@ -542,6 +693,8 @@ export function useJarvisVoice({
     stopVoiceSession,
     interrupt,
     toggleMute,
+    toggleMicMute,
+    toggleSpeakerMute,
     changeLanguage,
     toggleProactiveAnnouncements,
     speakText,
@@ -551,6 +704,7 @@ export function useJarvisVoice({
     speakGuidance,
     speakAutoCodeExplanation,
     sendContextUpdate,
+    sendErrorAlert,
     sendTextQuery,
   };
 }
