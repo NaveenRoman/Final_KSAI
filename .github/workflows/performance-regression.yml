@@ -34,17 +34,18 @@ jobs:
 
       - name: Initialize isolated CI SQLite test database
         env:
-          DATABASE_URL: file:./prisma/dev.db
+          DATABASE_URL: file:./dev.db
         run: |
           npx prisma db push --schema=prisma/schema.prisma --skip-generate
           npx --yes tsx prisma/seed.ts
+          node -e "const { PrismaClient } = require('./src/generated/client'); const db = new PrismaClient(); db.course.upsert({ where: { id: 'ci-course-1' }, update: {}, create: { id: 'ci-course-1', title: 'C Programming', description: 'CI test course', language: 'c', price: 0, instructor: 'KSAI', level: 'Beginner', category: 'Core', thumbnail: '/logo.png', duration: '4w', lessons: 1, chapters: { create: { id: 'ci-ch-1', orderNumber: 1, title: 'Topic 1', explanation: 'CI test', quizData: '[]', challenges: '[]' } } } }).then(() => db.\$disconnect());"
 
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 
       - name: Regression test suites
         env:
-          DATABASE_URL: file:./prisma/dev.db
+          DATABASE_URL: file:./dev.db
         run: |
           node scripts/verify-admin-suite.js
           node scripts/test-challenge-evaluator-safety.js
