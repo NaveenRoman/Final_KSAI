@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, fix/phase1-performance-ci]
 
 jobs:
   performance-regression:
@@ -34,7 +34,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install Chrome for cold production CDP benchmark
@@ -93,9 +93,28 @@ jobs:
           BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: |
-          "${CHROME_PATH}" --version || google-chrome --version || chrome --version
-          node scripts/benchmark-performance.mjs --mode=fast --skip-dev
+          set -o pipefail
+          CHROME_PATH="${CHROME_PATH:-$(command -v chrome || command -v google-chrome || command -v chromium || command -v chromium-browser || true)}"
+          export CHROME_PATH
+          echo "Node=$(node -v) WebSocket=$(node -e 'console.log(typeof globalThis.WebSocket)')" | tee ci-bench-diagnostics.log
+          echo "Resolved CHROME_PATH=$CHROME_PATH" | tee -a ci-bench-diagnostics.log
+          "$CHROME_PATH" --version 2>&1 | tee -a ci-bench-diagnostics.log
+          node scripts/benchmark-performance.mjs --mode=fast --skip-dev 2>&1 | tee -a ci-bench-diagnostics.log
 
-      - name: Print benchmark report on failure
-        if: failure() && hashFiles('.next/perf-fast-report.json') != ''
-        run: cat .next/perf-fast-report.json
+      - name: Retain diagnostics on failure
+        if: failure()
+        run: |
+          echo "=== CI BENCHMARK DIAGNOSTICS ==="
+          [ -f ci-bench-diagnostics.log ] && cat ci-bench-diagnostics.log || echo "No ci-bench-diagnostics.log"
+          echo "=== PERF FAST REPORT ==="
+          [ -f .next/perf-fast-report.json ] && cat .next/perf-fast-report.json || echo "No .next/perf-fast-report.json"
+
+      - name: Upload CI benchmark diagnostics artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-ci-diagnostics
+          path: |
+            ci-bench-diagnostics.log
+            .next/perf-fast-report.json
+          if-no-files-found: ignore

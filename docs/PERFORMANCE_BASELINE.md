@@ -74,6 +74,10 @@ Budgets are enforced in [tests/performance/perf-budgets.config.json](../tests/pe
 - Post-GC JS Heap: `16.55 MB` (`0m`) -> `17.03 MB` (`60m`, `+0.48 MB` net growth); DOM elements stabilized at `1121`; CDP listeners `2033` -> `1994`.
 - Transition median across start/mid/end thirds: `237ms` -> `238ms` -> `189ms` usable (`209ms` visual / `223ms` usable overall).
 
-## Production PostgreSQL Index Deployment Note
+## Production PostgreSQL Index Deployment & Region Alignment Notes
 
-Do **not** push schema changes directly against production without a planned index rollout. Apply [prisma/performance_indexes.sql](../prisma/performance_indexes.sql) manually using `CREATE INDEX CONCURRENTLY IF NOT EXISTS ...` during a low-traffic window so production tables remain lock-free.
+- **Database Index Proposal**: Do **not** push schema changes directly against production without a planned index rollout. Apply [prisma/performance_indexes.sql](../prisma/performance_indexes.sql) manually using `CREATE INDEX CONCURRENTLY IF NOT EXISTS ...` during a low-traffic window so production tables remain lock-free.
+- **Function Region & Public Catalog Caching**:
+  - [vercel.json](../vercel.json) configures `"regions": ["sin1"]` (supported single-region setting on Vercel Hobby) to co-locate serverless functions with Neon PostgreSQL (`AWS Asia Pacific 1 (Singapore)`). Super-Admin-gated [src/app/api/admin/health/route.ts](../src/app/api/admin/health/route.ts) reports sanitized DB hostname, region, pooling, SSL status, and `VERCEL_REGION` (`Cache-Control: private, no-store`, zero credentials exposed).
+  - `/api/courses` serves strictly public non-personalized catalog metadata with a `15s` per-instance memory TTL (`getCachedCurriculum(..., 15000)`) and `Cache-Control: public, s-maxage=30, stale-while-revalidate=15`, establishing a strict mathematical worst-case combined staleness bound of `<= 60s` (`15s` memory + `30s` CDN + `15s` SWR) across edge PoPs and serverless instances, while [src/app/api/admin/courses/route.ts](../src/app/api/admin/courses/route.ts) immediately clears the originating instance's in-process memory caches (`invalidateCurriculumCache`). Private endpoints (`/api/courses/my-courses`, `/api/auth/me`, `/api/dashboard`) preserve `private, no-store` / session authorization.
+  - CI enforces Node.js `22` LTS so global `WebSocket` is natively available for headless Chrome CDP checks.

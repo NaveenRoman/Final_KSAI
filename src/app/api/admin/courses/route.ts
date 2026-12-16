@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getAdminUser } from "@/lib/admin-auth";
 import { db } from "@/lib/db";
+import { invalidateCurriculumCache } from "@/lib/curriculum-cache";
 
 export const dynamic = "force-dynamic";
 
@@ -119,6 +120,9 @@ export async function POST(req: Request) {
       },
     });
 
+    invalidateCurriculumCache("public_courses_catalog");
+    invalidateCurriculumCache("public_courses_catalog_summary");
+
     return NextResponse.json({
       success: true,
       course: newCourse,
@@ -217,6 +221,9 @@ export async function PATCH(req: Request) {
         }),
       },
     });
+
+    invalidateCurriculumCache("public_courses_catalog");
+    invalidateCurriculumCache("public_courses_catalog_summary");
 
     return NextResponse.json({
       success: true,

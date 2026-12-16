@@ -69,7 +69,14 @@ function killTree(pid) {
 
 function spawnNext(cmdArgs, port, envExtra = {}) {
   const isWin = process.platform === "win32";
-  const nextBin = isWin ? "node_modules\\.bin\\next.cmd" : "node_modules/.bin/next";
+  const nextBin = path.join(ROOT, isWin ? "node_modules\\.bin\\next.cmd" : "node_modules/.bin/next");
+  const serverLogs = [];
+  const pushLog = (chunk) => {
+    const line = String(chunk).trim();
+    if (!line) return;
+    serverLogs.push(line.slice(0, 300));
+    if (serverLogs.length > 30) serverLogs.shift();
+  };
   const proc = isWin
     ? spawn("cmd.exe", ["/c", nextBin, ...cmdArgs, "-p", String(port), "-H", "127.0.0.1"], {
         cwd: ROOT,
@@ -83,21 +90,29 @@ function spawnNext(cmdArgs, port, envExtra = {}) {
         env: { ...process.env, PORT: String(port), ...envExtra },
       });
   // Drain streams continuously so Windows 64KB pipe buffers never block Next.js child processes
-  proc.stdout.on("data", () => {});
-  proc.stderr.on("data", () => {});
+  proc.stdout.on("data", pushLog);
+  proc.stderr.on("data", pushLog);
+  proc.on("error", (err) => pushLog(`SPAWN_ERROR: ${err.message}`));
+  proc._ksaiLogs = serverLogs;
+  proc.on("exit", (code, sig) => {
+    proc._ksaiExited = `code=${code} sig=${sig}`;
+  });
   return proc;
 }
 
-async function waitForServer(url, timeoutMs = 90000) {
+async function waitForServer(url, timeoutMs = 90000, proc = null) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
+    if (proc && proc._ksaiExited) {
+      throw new Error(`Next.js server exited prematurely (${proc._ksaiExited}): ${(proc._ksaiLogs || []).slice(-10).join(" | ")}`);
+    }
     try {
       const res = await fetch(url, { redirect: "manual" });
       if (res.status < 500) return true;
     } catch {}
     await sleep(300);
   }
-  throw new Error(`Timed out waiting for server at ${url}`);
+  throw new Error(`Timed out waiting for server at ${url}. Logs: ${(proc?._ksaiLogs || []).slice(-10).join(" | ")}`);
 }
 
 async function waitForCdp(port, timeoutMs = 20000) {
@@ -116,19 +131,30 @@ async function waitForCdp(port, timeoutMs = 20000) {
   throw new Error(`Timed out waiting for Chrome CDP on port ${port}`);
 }
 
+function assertWebSocketSupport() {
+  if (typeof globalThis.WebSocket !== "function") {
+    throw new Error(
+      `Global WebSocket is unavailable in Node ${process.version}. Use Node.js 22+ LTS or supply a WebSocket polyfill.`
+    );
+  }
+}
+
 class CdpClient {
   constructor(wsUrl) {
+    assertWebSocketSupport();
     this.ws = new WebSocket(wsUrl);
     this.id = 0;
     this.pending = new Map();
     this.listeners = new Map();
+    this._onMessage = null;
+    this._onClose = null;
   }
   async connect() {
     await new Promise((resolve, reject) => {
       this.ws.addEventListener("open", resolve, { once: true });
-      this.ws.addEventListener("error", reject, { once: true });
+      this.ws.addEventListener("error", () => reject(new Error("CDP WebSocket connection failed")), { once: true });
     });
-    this.ws.addEventListener("message", (evt) => {
+    this._onMessage = (evt) => {
       const msg = JSON.parse(evt.data);
       if (msg.id && this.pending.has(msg.id)) {
         const { resolve, reject } = this.pending.get(msg.id);
@@ -138,11 +164,13 @@ class CdpClient {
       } else if (msg.method) {
         for (const cb of this.listeners.get(msg.method) || []) cb(msg.params);
       }
-    });
-    this.ws.addEventListener("close", () => {
+    };
+    this._onClose = () => {
       for (const { reject } of this.pending.values()) reject(new Error("CDP WebSocket closed"));
       this.pending.clear();
-    });
+    };
+    this.ws.addEventListener("message", this._onMessage);
+    this.ws.addEventListener("close", this._onClose);
   }
   send(method, params = {}, timeoutMs = 20000) {
     const id = ++this.id;
@@ -183,6 +211,11 @@ class CdpClient {
   }
   close() {
     try {
+      if (this._onMessage) this.ws.removeEventListener("message", this._onMessage);
+      if (this._onClose) this.ws.removeEventListener("close", this._onClose);
+      for (const { reject } of this.pending.values()) reject(new Error("CDP client closed"));
+      this.pending.clear();
+      this.listeners.clear();
       this.ws.close();
     } catch {}
   }
@@ -190,12 +223,14 @@ class CdpClient {
 
 async function launchBrowserAndServer(cmdArgs, port, cdpPort, envExtra = {}, installTimerHook = false) {
   const chromePath = findChromePath();
+  console.log(`[Perf] Launching Next (${cmdArgs.join(" ")}) + Chrome (${chromePath}) on ports ${port}/${cdpPort}`);
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), `ksai-perf-${port}-`));
   const proc = spawnNext(cmdArgs, port, envExtra);
   const baseUrl = `http://127.0.0.1:${port}`;
-  await waitForServer(baseUrl, 90000);
+  await waitForServer(baseUrl, 90000, proc);
 
   const chromeErr = [];
+  let chromeExited = null;
   const chrome = spawn(
     chromePath,
     [
@@ -212,13 +247,22 @@ async function launchBrowserAndServer(cmdArgs, port, cdpPort, envExtra = {}, ins
     ],
     { stdio: ["ignore", "ignore", "pipe"] }
   );
-  chrome.stderr.on("data", (d) => chromeErr.push(String(d).slice(0, 400)));
+  chrome.stderr.on("data", (d) => {
+    chromeErr.push(String(d).slice(0, 400));
+    if (chromeErr.length > 25) chromeErr.shift();
+  });
+  chrome.on("error", (err) => chromeErr.push(`CHROME_SPAWN_ERROR: ${err.message}`));
+  chrome.on("exit", (code, sig) => {
+    chromeExited = `code=${code} sig=${sig}`;
+  });
   let wsUrl;
   let targetId;
   try {
     ({ wsUrl, targetId } = await waitForCdp(cdpPort));
   } catch (err) {
-    throw new Error(`${err.message} (chromePath=${chromePath}, stderr=${chromeErr.join("").slice(0, 500)})`);
+    killTree(chrome.pid);
+    killTree(proc.pid);
+    throw new Error(`${err.message} (chromePath=${chromePath}, exited=${chromeExited}, stderr=${chromeErr.join("").slice(0, 800)})`);
   }
   const cdp = new CdpClient(wsUrl);
   await cdp.connect();
@@ -633,11 +677,20 @@ function getBenchCredentials() {
 
 async function runFastMode() {
   const failures = [];
+  let bundleStats = null;
+  let prodSummary = [];
+  let devSummaries = [];
+  let fatalError = null;
+  const outPath = parseArgs().output || path.join(ROOT, ".next/perf-fast-report.json");
+
+  try {
+  assertWebSocketSupport();
+  console.log(`[Perf] Runtime: Node ${process.version} | WebSocket=${typeof globalThis.WebSocket}`);
   console.log("=== 1. Unit, Privacy & Leak-Prevention Suite ===");
   execSync("node tests/performance/unit-and-cache.test.mjs", { cwd: ROOT, stdio: "inherit" });
 
   console.log("\n=== 2. Production Static Bundle & Asset Budgets ===");
-  const bundleStats = checkBundleBudgets();
+  bundleStats = checkBundleBudgets();
   console.log(JSON.stringify(bundleStats));
   failures.push(...bundleStats.failures);
 
@@ -687,7 +740,7 @@ async function runFastMode() {
     prodCtx.cleanup();
   }
 
-  const prodSummary = [
+  prodSummary = [
     summarize("PROD next start COLD / (Home)", homeRuns),
     summarize("PROD next start COLD /auth", authRuns),
   ];
@@ -706,7 +759,7 @@ async function runFastMode() {
     failures.push(`Cold / transfer ${coldHome.transferKBMedian}KB > ${BUDGETS.prodColdHomeBudgets.maxTransferKB}KB`);
   }
 
-  let devSummaries = [];
+  devSummaries = [];
   const creds = getBenchCredentials();
   const hasDevDb = fs.existsSync(path.join(ROOT, "prisma/dev.db"));
   const hasCreds = Boolean(creds.studentEmail && creds.studentPassword && creds.adminEmail && creds.adminPassword);
@@ -816,15 +869,23 @@ async function runFastMode() {
     console.log("\n=== 4. Skipped authenticated dev benchmark (--skip-dev, missing prisma/dev.db, or unset KSAI_BENCH_* env vars) ===");
   }
 
-  const outPath = parseArgs().output || path.join(ROOT, ".next/perf-fast-report.json");
-  fs.mkdirSync(path.dirname(outPath), { recursive: true });
-  fs.writeFileSync(
-    outPath,
-    JSON.stringify({ timestamp: new Date().toISOString(), bundleStats, prodSummary, devSummaries, failures }, null, 2)
-  );
-  console.log(`\nFast performance report saved to ${outPath}`);
-  if (failures.length) {
-    console.error("\nPERFORMANCE BUDGET FAILURES:\n - " + failures.join("\n - "));
+  } catch (err) {
+    fatalError = err?.stack || err?.message || String(err);
+    console.error("\nFATAL BENCHMARK ERROR:", fatalError);
+  } finally {
+    try {
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(
+        outPath,
+        JSON.stringify({ timestamp: new Date().toISOString(), fatalError, bundleStats, prodSummary, devSummaries, failures }, null, 2)
+      );
+      console.log(`\nFast performance report saved to ${outPath}`);
+    } catch (writeErr) {
+      console.error("Failed writing fast report:", writeErr);
+    }
+  }
+  if (fatalError || failures.length) {
+    if (failures.length) console.error("\nPERFORMANCE BUDGET FAILURES:\n - " + failures.join("\n - "));
     process.exit(1);
   }
   console.log("ALL FAST PERFORMANCE BUDGETS PASSED.");

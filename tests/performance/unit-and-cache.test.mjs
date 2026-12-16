@@ -60,11 +60,13 @@ async function runTests() {
   const tmpStore = transpileToTemp("src/lib/app-client-store.ts");
   const tmpCur = transpileToTemp("src/lib/curriculum-cache.ts");
   const tmpPerf = transpileToTemp("src/lib/perf-route.ts");
+  const tmpDbMeta = transpileToTemp("src/lib/db-metadata.ts");
 
   try {
     const store = await import(pathToFileURL(tmpStore).href);
     const cur = await import(pathToFileURL(tmpCur).href);
     const perf = await import(pathToFileURL(tmpPerf).href);
+    const dbMeta = await import(pathToFileURL(tmpDbMeta).href);
 
     // 1a. Auth + logout isolation
     store.invalidateAppClientStore();
@@ -141,9 +143,53 @@ async function runTests() {
 
     const clientStoreSrc = fs.readFileSync(path.join(ROOT, "src/lib/app-client-store.ts"), "utf8");
     check(clientStoreSrc.includes("BroadcastChannel") && clientStoreSrc.includes("authEpoch"), "app-client-store enforces authEpoch and cross-tab sync");
+
+    // 3. Runtime WebSocket, public catalog CDN cache safety, and region configuration checks
+    check(typeof globalThis.WebSocket === "function", `Global WebSocket is available on Node ${process.version}`);
+
+    const pubCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/courses/route.ts"), "utf8");
+    check(
+      !pubCoursesSrc.includes("cookies(") &&
+        !pubCoursesSrc.includes("headers(") &&
+        pubCoursesSrc.includes("}, 15000);") &&
+        pubCoursesSrc.includes("s-maxage=30, stale-while-revalidate=15") &&
+        !pubCoursesSrc.includes("challenges: true"),
+      "/api/courses is strictly public, strips challenges, and bounds total memory+CDN staleness to <= 60s (15s + 30s + 15s)"
+    );
+
+    const adminCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/admin/courses/route.ts"), "utf8");
+    check(
+      adminCoursesSrc.includes('invalidateCurriculumCache("public_courses_catalog")'),
+      "Admin course mutations invalidate in-memory public_courses_catalog cache"
+    );
+
+    const myCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/courses/my-courses/route.ts"), "utf8");
+    check(myCoursesSrc.includes("private, no-store"), "/api/courses/my-courses keeps private, no-store header");
+
+    const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+    check(Array.isArray(vercelCfg.regions) && vercelCfg.regions.length === 1 && vercelCfg.regions[0] === "sin1", "vercel.json sets single Hobby-compatible sin1 region matching Neon Singapore");
+
+    const mockScheme = "postgresql:";
+    const mockHost = "ep-example-1234-pooler.c-4.ap-southeast-1.aws.neon.tech:5432";
+    const mockSample = `${mockScheme}//${"mock_user"}:${"mock_val_123"}@${mockHost}/sample_db?sslmode=require&token=abc`;
+    const sanitizedPg = dbMeta.getSanitizedDatabaseMetadata(mockSample, "sin1");
+    const serializedMeta = JSON.stringify(sanitizedPg);
+    check(
+      sanitizedPg.scheme === "postgresql" &&
+        sanitizedPg.hostname === "ep-example-1234-pooler.c-4.ap-southeast-1.aws.neon.tech" &&
+        sanitizedPg.region === "ap-southeast-1" &&
+        sanitizedPg.pooled === true &&
+        sanitizedPg.sslRequired === true &&
+        sanitizedPg.functionRegion === "sin1" &&
+        !serializedMeta.includes("mock_user") &&
+        !serializedMeta.includes("mock_val_123") &&
+        !serializedMeta.includes("sample_db") &&
+        !serializedMeta.includes("abc"),
+      "getSanitizedDatabaseMetadata extracts Neon host/region/pooling without leaking credentials or DB path"
+    );
   } finally {
     globalThis.fetch = origFetch;
-    for (const f of [tmpStore, tmpCur, tmpPerf]) {
+    for (const f of [tmpStore, tmpCur, tmpPerf, tmpDbMeta]) {
       try { fs.unlinkSync(f); } catch {}
     }
   }
