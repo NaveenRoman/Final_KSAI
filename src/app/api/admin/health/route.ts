@@ -8,6 +8,7 @@ import {
   measureDjangoPing,
 } from "@/lib/server-monitoring";
 import { getAiHealthSummary } from "@/lib/ai/ai-health";
+import { getSanitizedDatabaseMetadata } from "@/lib/db-metadata";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,7 @@ export async function GET(req: Request) {
         : "Healthy";
 
     const hasBetterAuthSecret = Boolean(process.env.BETTER_AUTH_SECRET);
+    const dbMeta = getSanitizedDatabaseMetadata();
 
     return NextResponse.json({
       success: true,
@@ -49,6 +51,7 @@ export async function GET(req: Request) {
           cpuUsagePercent,
           memory: memoryMetrics,
           nodeVersion: process.version,
+          functionRegion: dbMeta.functionRegion,
           processNote:
             "Process uptime measures continuous execution since current worker start; distinguishes process runtime from host infrastructure availability.",
         },
@@ -56,6 +59,10 @@ export async function GET(req: Request) {
           status: dbPing.status,
           latencyMs: dbPing.latencyMs,
           type: dbPing.provider,
+          hostname: dbMeta.hostname,
+          region: dbMeta.region,
+          pooled: dbMeta.pooled,
+          sslRequired: dbMeta.sslRequired,
           ...(dbPing.error ? { error: dbPing.error } : {}),
         },
         executionBackend: {
@@ -82,7 +89,7 @@ export async function GET(req: Request) {
           pipeline: "Dynamic Markdown & Chapter Parser",
         },
       },
-    });
+    }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error: any) {
     console.error("GET /api/admin/health Error:", error);
     const memoryMetrics = getMemoryMetrics();
