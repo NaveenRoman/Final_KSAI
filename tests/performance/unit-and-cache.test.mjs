@@ -149,9 +149,10 @@ async function runTests() {
     check(
       !pubCoursesSrc.includes("cookies(") &&
         !pubCoursesSrc.includes("headers(") &&
-        pubCoursesSrc.includes("s-maxage=30, stale-while-revalidate=30") &&
+        pubCoursesSrc.includes("}, 15000);") &&
+        pubCoursesSrc.includes("s-maxage=30, stale-while-revalidate=15") &&
         !pubCoursesSrc.includes("challenges: true"),
-      "/api/courses is strictly public, strips challenges, and caps CDN staleness at <= 60s"
+      "/api/courses is strictly public, strips challenges, and bounds total memory+CDN staleness to <= 60s (15s + 30s + 15s)"
     );
 
     const adminCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/admin/courses/route.ts"), "utf8");
