@@ -12,6 +12,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
 
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+          POSTGRES_DB: ksai_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -59,17 +74,19 @@ jobs:
       - name: Synthetic database scalability benchmark (100 / 1k / 10k students)
         run: npm run test:performance:scalability
 
-      - name: Production build (strict PostgreSQL schema)
+      - name: Production build & cold/bundle budgets (ephemeral CI PostgreSQL)
         env:
-          DATABASE_URL: postgresql://build:build@127.0.0.1:5432/build
+          DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          KSAI_PROD_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
           NODE_ENV: production
-        run: |
-          npx prisma generate --schema=prisma/schema.postgresql.prisma
-          npm run build
-
-      - name: Restore SQLite client & run cold + bundle performance budgets
-        env:
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: |
-          npx prisma generate --schema=prisma/schema.prisma
+          npx prisma generate --schema=prisma/schema.postgresql.prisma
+          npx prisma db push --schema=prisma/schema.postgresql.prisma --skip-generate
+          npm run build
           node scripts/benchmark-performance.mjs --mode=fast --skip-dev
+
+      - name: Print benchmark report on failure
+        if: failure() && hashFiles('.next/perf-fast-report.json') != ''
+        run: cat .next/perf-fast-report.json

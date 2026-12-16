@@ -635,7 +635,7 @@ async function runFastMode() {
   console.log("\n=== 3. Production next start Cold / & /auth (5x) ===");
   const prodCtx = await launchBrowserAndServer(["start"], 3040, 9260, {
     NODE_ENV: "production",
-    DATABASE_URL: "postgresql://build:build@127.0.0.1:5432/build",
+    DATABASE_URL: process.env.KSAI_PROD_DATABASE_URL || "postgresql://build:build@127.0.0.1:5432/build",
   });
   const homeRuns = [];
   const authRuns = [];
