@@ -48,7 +48,7 @@ npm run test:performance:endurance
 
 - Client metrics ([src/lib/perf-monitor.ts](../src/lib/perf-monitor.ts)): Measures Core Web Vitals (`LCP`, `INP`, `CLS`), route transition timings, and client error counts, anonymized via [src/lib/perf-route.ts](../src/lib/perf-route.ts) (`sanitizePerfRoute()`, which strips tokens/IDs/query strings/emails) and flushed via `navigator.sendBeacon` into [src/app/api/telemetry/perf/route.ts](../src/app/api/telemetry/perf/route.ts).
 - `/leaderboard` deduplication fix: [src/app/leaderboard/page.tsx](../src/app/leaderboard/page.tsx) and [src/lib/app-client-store.ts](../src/lib/app-client-store.ts) coalesce `GET /api/colleges` (`getCachedColleges`) and user-scoped `GET /api/leaderboard` (`getCachedLeaderboard`) and stabilize React effect dependencies to eliminate duplicate API bursts.
-- Zero PII collected; server ring buffer capped at `MAX_ROUTE_STATS = 50` aggregated routes; `GET /api/telemetry/perf` requires admin session authentication.
+- Zero PII collected; server ring buffer capped at `MAX_ROUTE_STATS = 50` aggregated routes; `POST` enforces an `8,192`-byte payload cap (`413`), per-IP sliding-window rate limit (`60 req/60s`, `429`), finite numeric validation, and batch cap (`20` samples); `GET /api/telemetry/perf` requires admin session authentication.
 
 ## Budgets & Measured Results
 
@@ -67,6 +67,7 @@ Budgets are enforced in [tests/performance/perf-budgets.config.json](../tests/pe
 - 100 (`121` total users): `leaderboardMs 5/9`, `dashboardMs 5/12`, `subscriptionsPageMs 3/2`, `collegesListMs 2/1` (unindexed/indexed).
 - 1,000 (`1,021` total users): `leaderboardMs 10/36`, `dashboardMs 4/9`, `subscriptionsPageMs 5/5`, `collegesListMs 5/5`.
 - 10,000 (`10,021` total users): `leaderboardMs 77/86`, `dashboardMs 7/19`, `subscriptionsPageMs 25/36`, `collegesListMs 42/45` (`SCALABILITY_100_1K_10K_PASSED=true`).
+- **Index Evaluation Note**: SQLite warm-page timings above did not demonstrate a consistent benefit from the proposed composite indexes. [prisma/performance_indexes.sql](../prisma/performance_indexes.sql) is therefore retained as an unapplied proposal pending separate PostgreSQL `EXPLAIN ANALYZE` query-plan validation.
 
 ### 4. 60-Minute Continuous Endurance (`3,438` Transitions / `275` Cycles)
 - Duration: `60.02 min` | Transitions: `3,438` | HTTP 500s: `0` | Console/Page Errors: `0`.

@@ -22,16 +22,29 @@ jobs:
           node-version: "20"
           cache: "npm"
 
+      - name: Install Chrome for cold production CDP benchmark
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v1
+
       - name: Install dependencies
         run: npm ci
 
       - name: Generate Prisma SQLite client (for offline tests)
         run: npx prisma generate --schema=prisma/schema.prisma
 
+      - name: Initialize isolated CI SQLite test database
+        env:
+          DATABASE_URL: file:./prisma/dev.db
+        run: |
+          npx prisma db push --schema=prisma/schema.prisma --skip-generate
+          npx --yes tsx prisma/seed.ts
+
       - name: TypeScript typecheck
         run: npx tsc --noEmit
 
       - name: Regression test suites
+        env:
+          DATABASE_URL: file:./prisma/dev.db
         run: |
           node scripts/verify-admin-suite.js
           node scripts/test-challenge-evaluator-safety.js
@@ -52,6 +65,8 @@ jobs:
           npm run build
 
       - name: Restore SQLite client & run cold + bundle performance budgets
+        env:
+          CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: |
           npx prisma generate --schema=prisma/schema.prisma
           node scripts/benchmark-performance.mjs --mode=fast --skip-dev
