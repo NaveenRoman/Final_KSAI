@@ -89,6 +89,8 @@ export async function lockWeekSnapshot(weekStart: Date, weekEnd: Date) {
     window: "weekly",
     dateStart: weekStart,
     dateEnd: weekEnd,
+    limit: Number.MAX_SAFE_INTEGER,
+    includeActivityDetails: false,
   });
 
   // Write all rankings into WeeklyLeaderboardSnapshot
@@ -117,6 +119,8 @@ interface ComputeParams {
   dateStart?: Date | null;
   dateEnd?: Date | null;
   limit?: number;
+  requestingUserId?: string | null;
+  includeActivityDetails?: boolean;
 }
 
 /**
@@ -130,6 +134,8 @@ export async function computeLeaderboardData({
   dateStart,
   dateEnd,
   limit = 50,
+  requestingUserId = null,
+  includeActivityDetails = true,
 }: ComputeParams) {
   // 1. Build date filter for XpTransaction
   const dateFilter: any = {};
@@ -196,23 +202,42 @@ export async function computeLeaderboardData({
     challengeMap.set(c.userId, c._count.id);
   }
 
-  const userIds = allUsers.map((u) => u.id);
+  // Rank users by XP first so heavy progress & streak queries only hydrate the visible Top N + requesting user
+  const preliminary = allUsers
+    .map((u) => {
+      const txXp = txXpMap.get(u.id) ?? 0;
+      const xp = window !== "alltime" && txXp > 0 ? txXp : (u.xp ?? 0);
+      return { u, xp };
+    })
+    .sort((a, b) => b.xp - a.xp);
 
-  // Batch-fetch completed chapter counts AND activity logs in parallel (eliminates N+1 streak queries!)
-  const [completedProgresses, allActivityLogs] =
-    userIds.length > 0
+  const visibleLimit = Math.max(1, limit);
+  const topSlice = preliminary.slice(0, visibleLimit);
+  const targetUserIdSet = new Set<string>(topSlice.map((item) => item.u.id));
+  if (requestingUserId) {
+    targetUserIdSet.add(requestingUserId);
+  }
+  const targetUserIds = Array.from(targetUserIdSet);
+  const streakLookback = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000);
+
+  // Hydrate completed chapter counts & bounded activity logs ONLY for targetUserIds (O(1) vs O(N) at 10k users)
+  const [completedProgresses, recentActivityLogs] =
+    includeActivityDetails && targetUserIds.length > 0
       ? await Promise.all([
           db.chapterProgress.groupBy({
             by: ["userId"],
             where: {
-              userId: { in: userIds },
+              userId: { in: targetUserIds },
               isCompleted: true,
               ...(scope === "course" && courseId ? { chapter: { courseId } } : {}),
             },
             _count: { id: true },
           }),
           db.activityLog.findMany({
-            where: { userId: { in: userIds } },
+            where: {
+              userId: { in: targetUserIds },
+              createdAt: { gte: streakLookback },
+            },
             select: { userId: true, createdAt: true },
           }),
         ])
@@ -225,7 +250,7 @@ export async function computeLeaderboardData({
 
   // Group activity dates by userId and compute UTC consecutive daily streaks in memory
   const userDateSets = new Map<string, Set<string>>();
-  for (const log of allActivityLogs) {
+  for (const log of recentActivityLogs) {
     let set = userDateSets.get(log.userId);
     if (!set) {
       set = new Set<string>();
@@ -241,46 +266,49 @@ export async function computeLeaderboardData({
   const yesterdayStr = yesterday.toISOString().split("T")[0];
 
   const userStreakMap = new Map<string, number>();
-  for (const u of allUsers) {
-    const activeDateSet = userDateSets.get(u.id);
-    if (!activeDateSet || activeDateSet.size === 0) {
-      userStreakMap.set(u.id, 0);
-      continue;
-    }
-    let checkDate: Date;
-    if (activeDateSet.has(todayStr)) {
-      checkDate = new Date(today);
-    } else if (activeDateSet.has(yesterdayStr)) {
-      checkDate = new Date(yesterday);
-    } else {
-      userStreakMap.set(u.id, 0);
-      continue;
-    }
-    let streak = 0;
-    while (true) {
-      const checkStr = checkDate.toISOString().split("T")[0];
-      if (activeDateSet.has(checkStr)) {
-        streak++;
-        checkDate.setDate(checkDate.getDate() - 1);
-      } else {
-        break;
+  if (includeActivityDetails) {
+    for (const id of targetUserIds) {
+      const activeDateSet = userDateSets.get(id);
+      if (!activeDateSet || activeDateSet.size === 0) {
+        userStreakMap.set(id, 0);
+        continue;
       }
+      let checkDate: Date;
+      if (activeDateSet.has(todayStr)) {
+        checkDate = new Date(today);
+      } else if (activeDateSet.has(yesterdayStr)) {
+        checkDate = new Date(yesterday);
+      } else {
+        userStreakMap.set(id, 0);
+        continue;
+      }
+      let streak = 0;
+      while (true) {
+        const checkStr = checkDate.toISOString().split("T")[0];
+        if (activeDateSet.has(checkStr)) {
+          streak++;
+          checkDate.setDate(checkDate.getDate() - 1);
+        } else {
+          break;
+        }
+      }
+      userStreakMap.set(id, streak);
     }
-    userStreakMap.set(u.id, streak);
   }
 
-  // 7. Assemble full ranked entries list with real user.xp and real synchronized streak
-  let entries: LeaderboardUserEntry[] = allUsers.map((u) => {
-    const txXp = txXpMap.get(u.id) ?? 0;
-    // For weekly/monthly windows with transactions, use txXp if present; otherwise fallback to u.xp
-    const xp = (window !== "alltime" && txXp > 0) ? txXp : (u.xp ?? 0);
+  // 7. Assemble ranked entries for target users (plus rank positions across all participants)
+  const reqIdx = requestingUserId
+    ? preliminary.findIndex((item) => item.u.id === requestingUserId)
+    : -1;
+
+  const entries: LeaderboardUserEntry[] = topSlice.map(({ u, xp }, index) => {
     const challengesSolved = challengeMap.get(u.id) ?? 0;
     const completedCount = completedMap.get(u.id) ?? 0;
     const completionPct = totalChapters > 0 ? Math.round((completedCount / totalChapters) * 100) : 0;
     const streak = userStreakMap.get(u.id) ?? (u.currentStreak ?? 0);
 
     return {
-      rank: 0,
+      rank: index + 1,
       userId: u.id,
       name: u.name ?? "Student Coder",
       avatar: u.image ?? null,
@@ -292,16 +320,25 @@ export async function computeLeaderboardData({
     };
   });
 
-  // Sort by XP descending and assign rank
-  entries.sort((a, b) => b.xp - a.xp);
-  entries = entries.map((e, index) => ({
-    ...e,
-    rank: index + 1,
-  }));
+  if (reqIdx >= visibleLimit && requestingUserId) {
+    const { u, xp } = preliminary[reqIdx];
+    const completedCount = completedMap.get(u.id) ?? 0;
+    entries.push({
+      rank: reqIdx + 1,
+      userId: u.id,
+      name: u.name ?? "Student Coder",
+      avatar: u.image ?? null,
+      xp,
+      streak: userStreakMap.get(u.id) ?? (u.currentStreak ?? 0),
+      challengesSolved: challengeMap.get(u.id) ?? 0,
+      completionPct: totalChapters > 0 ? Math.round((completedCount / totalChapters) * 100) : 0,
+      college: u.college ?? null,
+    });
+  }
 
   return {
     entries,
-    totalParticipants: entries.length,
+    totalParticipants: preliminary.length,
   };
 }
 
@@ -444,6 +481,7 @@ export async function getLeaderboardData({
     dateStart,
     dateEnd,
     limit: 10,
+    requestingUserId,
   });
 
   const top10 = entries.slice(0, 10);

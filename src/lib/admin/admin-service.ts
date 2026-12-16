@@ -1041,18 +1041,20 @@ export async function getDetailedCollegesList(): Promise<CollegesPageData> {
     }),
   ]);
 
-  // Aggregate student and faculty counts per college
+  // Aggregate student and faculty counts per college using O(1) Map lookups
   const userCountsByCollege: Record<string, { students: number; faculty: number }> = {};
+  const collegeById = new Map<string, typeof colleges[number]>();
+  const collegeByName = new Map<string, typeof colleges[number]>();
   for (const col of colleges) {
     userCountsByCollege[col.id] = { students: 0, faculty: 0 };
+    collegeById.set(col.id, col);
+    collegeByName.set(col.name.toLowerCase().trim(), col);
   }
 
   for (const u of allUsers) {
-    const matchedCol = colleges.find(
-      (c) =>
-        c.id === u.collegeId ||
-        (u.college && c.name.toLowerCase().trim() === u.college.toLowerCase().trim())
-    );
+    const matchedCol =
+      (u.collegeId ? collegeById.get(u.collegeId) : undefined) ||
+      (u.college ? collegeByName.get(u.college.toLowerCase().trim()) : undefined);
 
     if (matchedCol) {
       if (!userCountsByCollege[matchedCol.id]) {

@@ -149,7 +149,7 @@ export function RightAIPanel({ isLight = true }: RightAIPanelProps) {
       time: "Now"
     };
 
-    setMessages((prev) => [...prev, userMsg]);
+    setMessages((prev) => [...prev, userMsg].slice(-60));
     setInput("");
     setIsTyping(true);
 
@@ -172,28 +172,32 @@ export function RightAIPanel({ isLight = true }: RightAIPanelProps) {
           data?.data?.response ||
           "I can help answer your questions on KnowledgeStream AI!";
 
-        setMessages((prev) => [
-          ...prev,
-          {
-            id: (Date.now() + 1).toString(),
-            sender: "ai",
-            text: responseText,
-            time: "Just now"
-          }
-        ]);
+        setMessages((prev) =>
+          [
+            ...prev,
+            {
+              id: (Date.now() + 1).toString(),
+              sender: "ai",
+              text: responseText,
+              time: "Just now"
+            }
+          ].slice(-60)
+        );
       } else {
         throw new Error("Server error");
       }
     } catch {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: (Date.now() + 1).toString(),
-          sender: "ai",
-          text: `🔥 **Course Recommendation:** For developer job placement, we recommend starting with **Java Full Stack Masterclass** and **DBMS & SQL Query Mastery**!`,
-          time: "Just now"
-        }
-      ]);
+      setMessages((prev) =>
+        [
+          ...prev,
+          {
+            id: (Date.now() + 1).toString(),
+            sender: "ai",
+            text: `🔥 **Course Recommendation:** For developer job placement, we recommend starting with **Java Full Stack Masterclass** and **DBMS & SQL Query Mastery**!`,
+            time: "Just now"
+          }
+        ].slice(-60)
+      );
     } finally {
       setIsTyping(false);
     }

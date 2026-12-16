@@ -139,6 +139,8 @@ let coursesEpoch = 0;
 let myCoursesEpoch = 0;
 let myCertsEpoch = 0;
 let dashboardEpoch = 0;
+let collegesEpoch = 0;
+let leaderboardEpoch = 0;
 
 let authMeCache: CacheEntry<AuthMeUser | null> | null = null;
 let authMeInFlight: Promise<{ status: number; user: AuthMeUser | null }> | null = null;
@@ -149,11 +151,17 @@ let subInFlight: Promise<SubscriptionStatusData | null> | null = null;
 let coursesCache: CacheEntry<CatalogCourse[]> | null = null;
 let coursesInFlight: Promise<CatalogCourse[]> | null = null;
 
+let collegesCache: CacheEntry<string[]> | null = null;
+let collegesInFlight: Promise<string[]> | null = null;
+
 const myCoursesCache = new Map<string, CacheEntry<MyCoursesResponse>>();
 const myCoursesInFlight = new Map<string, Promise<MyCoursesResponse>>();
 
 const myCertsCache = new Map<string, CacheEntry<MyCertificatesResponse>>();
 const myCertsInFlight = new Map<string, Promise<MyCertificatesResponse>>();
+
+const leaderboardCache = new Map<string, CacheEntry<Record<string, unknown>>>();
+const leaderboardInFlight = new Map<string, Promise<Record<string, unknown> | null>>();
 
 let dashboardCache: CacheEntry<DashboardPayload> | null = null;
 let dashboardInFlight: Promise<{ status: number; data: DashboardPayload | null }> | null = null;
@@ -164,8 +172,82 @@ const COURSES_TTL_MS = 60_000;
 const MY_COURSES_TTL_MS = 20_000;
 const MY_CERTS_TTL_MS = 20_000;
 const DASHBOARD_TTL_MS = 15_000;
+const COLLEGES_TTL_MS = 120_000;
+const LEADERBOARD_TTL_MS = 15_000;
+const MAX_USER_MAP_ENTRIES = 8;
 
-function ensureUserScope(userId: string | null | undefined) {
+const AUTH_SYNC_CHANNEL = "ksai_auth_sync";
+const AUTH_SYNC_STORAGE_KEY = "ksai_auth_sync_evt";
+const tabListeners = new Set<(reason: "LOGOUT" | "USER_SWITCH") => void>();
+let syncChannel: BroadcastChannel | null = null;
+let crossTabSyncInitialized = false;
+
+function pruneUserMap<T>(map: Map<string, CacheEntry<T>>, now = Date.now()) {
+  for (const [k, entry] of map.entries()) {
+    if (entry.expiresAt <= now || (activeUserId && entry.userId !== activeUserId)) {
+      map.delete(k);
+    }
+  }
+  while (map.size >= MAX_USER_MAP_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (!oldestKey) break;
+    map.delete(oldestKey);
+  }
+}
+
+function handleRemoteAuthSync(type: "LOGOUT" | "USER_SWITCH", remoteUserId: string | null) {
+  if (type === "LOGOUT" || (remoteUserId && activeUserId && remoteUserId !== activeUserId)) {
+    clearAppClientStore(false);
+    for (const cb of tabListeners) {
+      try {
+        cb(type);
+      } catch {}
+    }
+  }
+}
+
+function initCrossTabSync() {
+  if (crossTabSyncInitialized || typeof window === "undefined") return;
+  crossTabSyncInitialized = true;
+
+  try {
+    if (typeof BroadcastChannel === "function") {
+      syncChannel = new BroadcastChannel(AUTH_SYNC_CHANNEL);
+      syncChannel.onmessage = (evt: MessageEvent<{ type?: "LOGOUT" | "USER_SWITCH"; userId?: string | null }>) => {
+        const msg = evt?.data;
+        if (msg?.type === "LOGOUT" || msg?.type === "USER_SWITCH") {
+          handleRemoteAuthSync(msg.type, msg.userId ?? null);
+        }
+      };
+    }
+  } catch {}
+
+  try {
+    window.addEventListener("storage", (evt: StorageEvent) => {
+      if (evt.key !== AUTH_SYNC_STORAGE_KEY || !evt.newValue) return;
+      try {
+        const msg = JSON.parse(evt.newValue) as { type?: "LOGOUT" | "USER_SWITCH"; userId?: string | null };
+        if (msg?.type === "LOGOUT" || msg?.type === "USER_SWITCH") {
+          handleRemoteAuthSync(msg.type, msg.userId ?? null);
+        }
+      } catch {}
+    });
+  } catch {}
+}
+
+function broadcastAuthSync(type: "LOGOUT" | "USER_SWITCH", userId: string | null) {
+  if (typeof window === "undefined") return;
+  initCrossTabSync();
+  const payload = { type, userId, ts: Date.now() };
+  try {
+    syncChannel?.postMessage(payload);
+  } catch {}
+  try {
+    window.localStorage?.setItem(AUTH_SYNC_STORAGE_KEY, JSON.stringify(payload));
+  } catch {}
+}
+
+function ensureUserScope(userId: string | null | undefined, broadcast = true) {
   const normalized = userId || null;
   if (activeUserId && normalized && activeUserId !== normalized) {
     authEpoch += 1;
@@ -174,14 +256,20 @@ function ensureUserScope(userId: string | null | undefined) {
     myCoursesEpoch += 1;
     myCertsEpoch += 1;
     dashboardEpoch += 1;
+    leaderboardEpoch += 1;
     subCache = null;
     subInFlight = null;
     myCoursesCache.clear();
     myCoursesInFlight.clear();
     myCertsCache.clear();
     myCertsInFlight.clear();
+    leaderboardCache.clear();
+    leaderboardInFlight.clear();
     dashboardCache = null;
     dashboardInFlight = null;
+    if (broadcast) {
+      broadcastAuthSync("USER_SWITCH", normalized);
+    }
   }
   if (normalized) {
     activeUserId = normalized;
@@ -194,13 +282,14 @@ function isUserCacheValid<T>(entry: CacheEntry<T> | null | undefined, now = Date
   return entry.userId === activeUserId;
 }
 
-export function clearAppClientStore(): void {
+export function clearAppClientStore(broadcast = true): void {
   authEpoch += 1;
   authMeEpoch += 1;
   subEpoch += 1;
   myCoursesEpoch += 1;
   myCertsEpoch += 1;
   dashboardEpoch += 1;
+  leaderboardEpoch += 1;
 
   activeUserId = null;
   authMeCache = null;
@@ -211,8 +300,14 @@ export function clearAppClientStore(): void {
   myCoursesInFlight.clear();
   myCertsCache.clear();
   myCertsInFlight.clear();
+  leaderboardCache.clear();
+  leaderboardInFlight.clear();
   dashboardCache = null;
   dashboardInFlight = null;
+
+  if (broadcast) {
+    broadcastAuthSync("LOGOUT", null);
+  }
 }
 
 export function invalidateAppClientStore(
@@ -223,6 +318,9 @@ export function invalidateAppClientStore(
     coursesEpoch += 1;
     coursesCache = null;
     coursesInFlight = null;
+    collegesEpoch += 1;
+    collegesCache = null;
+    collegesInFlight = null;
     return;
   }
   for (const s of slices) {
@@ -292,22 +390,33 @@ export function getSnapshotDashboard(): DashboardPayload | null {
 
 /**
  * Revalidates session if a protected route is restored from browser bfcache
- * (e.g., pressing Back after logging out). Zero cost on normal navigations.
+ * (e.g., pressing Back after logging out) or if another tab logs out/switches accounts.
  */
 export function installBfcacheSessionGuard(): () => void {
   if (typeof window === "undefined") return () => {};
+  initCrossTabSync();
+
   const onPageShow = (event: PageTransitionEvent) => {
     if (!event.persisted) return;
     const priorUserId = activeUserId;
     void getCachedAuthMe(true).then(({ status, user }) => {
       if (status === 401 || !user?.id || (priorUserId && user.id !== priorUserId)) {
-        clearAppClientStore();
+        clearAppClientStore(false);
         window.location.replace("/auth");
       }
     });
   };
+
+  const onRemoteSync = () => {
+    window.location.replace("/auth");
+  };
+
+  tabListeners.add(onRemoteSync);
   window.addEventListener("pageshow", onPageShow);
-  return () => window.removeEventListener("pageshow", onPageShow);
+  return () => {
+    tabListeners.delete(onRemoteSync);
+    window.removeEventListener("pageshow", onPageShow);
+  };
 }
 
 export async function getCachedAuthMe(
@@ -492,6 +601,7 @@ export async function getCachedMyCourses(email: string, force = false): Promise<
       }
       const scopedUserId = activeUserId ?? reqUserId;
       if (res.ok && data?.success && scopedUserId) {
+        pruneUserMap(myCoursesCache);
         myCoursesCache.set(key, {
           value: data,
           expiresAt: Date.now() + MY_COURSES_TTL_MS,
@@ -548,6 +658,7 @@ export async function getCachedMyCertificates(
       }
       const scopedUserId = activeUserId ?? reqUserId;
       if (res.ok && Array.isArray(data?.certificates) && scopedUserId) {
+        pruneUserMap(myCertsCache);
         myCertsCache.set(key, {
           value: data,
           expiresAt: Date.now() + MY_CERTS_TTL_MS,
@@ -636,5 +747,95 @@ export async function getCachedDashboardData(
   })();
 
   dashboardInFlight = promise;
+  return promise;
+}
+
+export async function getCachedColleges(force = false): Promise<string[]> {
+  const now = Date.now();
+  if (!force && collegesCache && collegesCache.expiresAt > now) {
+    return collegesCache.value;
+  }
+  if (!force && collegesInFlight) {
+    return collegesInFlight;
+  }
+
+  const reqSliceEpoch = collegesEpoch;
+  const promise = (async () => {
+    try {
+      const res = await fetch("/api/colleges");
+      const data = await res.json();
+      if (reqSliceEpoch !== collegesEpoch) {
+        return [];
+      }
+      const list = Array.isArray(data?.colleges) ? (data.colleges as string[]) : [];
+      collegesCache = {
+        value: list,
+        expiresAt: Date.now() + COLLEGES_TTL_MS,
+      };
+      return list;
+    } catch {
+      return [];
+    } finally {
+      if (reqSliceEpoch === collegesEpoch) {
+        collegesInFlight = null;
+      }
+    }
+  })();
+
+  collegesInFlight = promise;
+  return promise;
+}
+
+export async function getCachedLeaderboard(
+  url: string,
+  force = false
+): Promise<Record<string, unknown> | null> {
+  const now = Date.now();
+  const cached = leaderboardCache.get(url);
+  if (!force && isUserCacheValid(cached, now)) {
+    return cached.value;
+  }
+  const existing = leaderboardInFlight.get(url);
+  if (!force && existing) {
+    return existing;
+  }
+
+  const reqAuthEpoch = authEpoch;
+  const reqSliceEpoch = leaderboardEpoch;
+  const reqUserId = activeUserId;
+  const promise = (async () => {
+    try {
+      const res = await fetch(url, { credentials: "same-origin" });
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== leaderboardEpoch) {
+        return null;
+      }
+      if (res.status === 401) {
+        clearAppClientStore();
+        return null;
+      }
+      const data = (await res.json()) as Record<string, unknown>;
+      if (reqAuthEpoch !== authEpoch || reqSliceEpoch !== leaderboardEpoch) {
+        return null;
+      }
+      const scopedUserId = activeUserId ?? reqUserId;
+      if (res.ok && data && scopedUserId) {
+        pruneUserMap(leaderboardCache);
+        leaderboardCache.set(url, {
+          value: data,
+          expiresAt: Date.now() + LEADERBOARD_TTL_MS,
+          userId: scopedUserId,
+        });
+      }
+      return data;
+    } catch {
+      return null;
+    } finally {
+      if (reqAuthEpoch === authEpoch && reqSliceEpoch === leaderboardEpoch) {
+        leaderboardInFlight.delete(url);
+      }
+    }
+  })();
+
+  leaderboardInFlight.set(url, promise);
   return promise;
 }

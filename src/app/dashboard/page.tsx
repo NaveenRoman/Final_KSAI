@@ -56,6 +56,8 @@ export default function DashboardPage() {
   const [currentCompleteIndex, setCurrentCompleteIndex] = useState(0);
   const learnAutoplayRef = useRef<NodeJS.Timeout | null>(null);
   const completeAutoplayRef = useRef<NodeJS.Timeout | null>(null);
+  const learnResumeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const completeResumeTimerRef = useRef<NodeJS.Timeout | null>(null);
   const [pausedLearn, setPausedLearn] = useState(false);
   const [pausedComplete, setPausedComplete] = useState(false);
 
@@ -258,6 +260,7 @@ export default function DashboardPage() {
     stopLearnAutoplay();
     if (!pausedLearn && data?.continueLearningCourses && data.continueLearningCourses.length > 1) {
       learnAutoplayRef.current = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
         setCurrentLearnIndex((prev) => (prev + 1) % data.continueLearningCourses.length);
       }, 5000);
     }
@@ -274,7 +277,8 @@ export default function DashboardPage() {
     stopLearnAutoplay();
     setPausedLearn(true);
     setCurrentLearnIndex(index);
-    setTimeout(() => {
+    if (learnResumeTimerRef.current) clearTimeout(learnResumeTimerRef.current);
+    learnResumeTimerRef.current = setTimeout(() => {
       setPausedLearn(false);
     }, 6000);
   };
@@ -284,6 +288,7 @@ export default function DashboardPage() {
     stopCompleteAutoplay();
     if (!pausedComplete && data?.continueLearningCourses && data.continueLearningCourses.length > 1) {
       completeAutoplayRef.current = setInterval(() => {
+        if (typeof document !== "undefined" && document.hidden) return;
         setCurrentCompleteIndex((prev) => (prev + 1) % data.continueLearningCourses.length);
       }, 6000);
     }
@@ -300,10 +305,18 @@ export default function DashboardPage() {
     stopCompleteAutoplay();
     setPausedComplete(true);
     setCurrentCompleteIndex(index);
-    setTimeout(() => {
+    if (completeResumeTimerRef.current) clearTimeout(completeResumeTimerRef.current);
+    completeResumeTimerRef.current = setTimeout(() => {
       setPausedComplete(false);
     }, 6000);
   };
+
+  useEffect(() => {
+    return () => {
+      if (learnResumeTimerRef.current) clearTimeout(learnResumeTimerRef.current);
+      if (completeResumeTimerRef.current) clearTimeout(completeResumeTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (data?.continueLearningCourses) {

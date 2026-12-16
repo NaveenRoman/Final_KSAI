@@ -5,7 +5,9 @@ import { useRouter } from "next/navigation";
 import { LeftSidebar } from "@/components/dashboard/LeftSidebar";
 import {
   getCachedAuthMe,
+  getCachedColleges,
   getCachedCoursesCatalog,
+  getCachedLeaderboard,
   getSnapshotAuthMe,
 } from "@/lib/app-client-store";
 import {
@@ -93,7 +95,16 @@ export default function LeaderboardPage() {
         role: authUser.role ?? "Student",
         college: authUser.college ?? "",
       };
-      setUser(currentUser);
+      setUser((prev) =>
+        prev &&
+        prev.id === currentUser.id &&
+        prev.name === currentUser.name &&
+        prev.email === currentUser.email &&
+        prev.role === currentUser.role &&
+        prev.college === currentUser.college
+          ? prev
+          : currentUser
+      );
       if (currentUser.college && !selectedCollege) {
         setSelectedCollege(currentUser.college);
       }
@@ -116,11 +127,10 @@ export default function LeaderboardPage() {
       })
       .catch(console.error);
 
-    fetch("/api/colleges")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.colleges && Array.isArray(data.colleges)) {
-          setCollegesList(data.colleges);
+    getCachedColleges()
+      .then((colleges) => {
+        if (colleges.length > 0) {
+          setCollegesList(colleges);
         }
       })
       .catch(console.error);
@@ -154,33 +164,47 @@ export default function LeaderboardPage() {
     return () => clearInterval(interval);
   }, []);
 
-  // Fetch REAL Leaderboard Data from Database API
+  const activeCourseFilter = scope === "course" ? selectedCourseId : "";
+  const activeCollegeFilter = scope === "college" ? selectedCollege : "";
+  const activeUserId = user?.id ?? "";
+
+  // Fetch REAL Leaderboard Data from Database API (coalesced + scoped per user)
   useEffect(() => {
-    if (!user) return;
+    if (!activeUserId) return;
+    let active = true;
     setLoading(true);
 
     let url = `/api/leaderboard?scope=${scope}&window=${windowTime}`;
-    if (scope === "course" && selectedCourseId) url += `&courseId=${selectedCourseId}`;
-    if (scope === "college" && selectedCollege) url += `&college=${encodeURIComponent(selectedCollege)}`;
+    if (scope === "course" && activeCourseFilter) url += `&courseId=${activeCourseFilter}`;
+    if (scope === "college" && activeCollegeFilter) url += `&college=${encodeURIComponent(activeCollegeFilter)}`;
 
-    fetch(url)
-      .then((res) => res.json())
+    getCachedLeaderboard(url)
       .then((data) => {
-        const dbUsers: LeaderboardUserEntry[] = data.top10 || [];
+        if (!active || !data) {
+          if (active) setLoading(false);
+          return;
+        }
+        const dbUsers: LeaderboardUserEntry[] = Array.isArray(data.top10)
+          ? (data.top10 as LeaderboardUserEntry[])
+          : [];
         setEntries(dbUsers);
         if (data.currentUser) {
-          setCurrentUserEntry(data.currentUser);
-        } else if (dbUsers.length > 0 && user) {
-          const found = dbUsers.find((u) => u.userId === user.id);
+          setCurrentUserEntry(data.currentUser as LeaderboardUserEntry);
+        } else if (dbUsers.length > 0) {
+          const found = dbUsers.find((u) => u.userId === activeUserId);
           if (found) setCurrentUserEntry(found);
         }
         setLoading(false);
       })
       .catch((err) => {
         console.error("Leaderboard fetch error:", err);
-        setLoading(false);
+        if (active) setLoading(false);
       });
-  }, [scope, windowTime, selectedCourseId, selectedCollege, user]);
+
+    return () => {
+      active = false;
+    };
+  }, [scope, windowTime, activeCourseFilter, activeCollegeFilter, activeUserId]);
 
   const getInitials = (name: string) => {
     if (!name) return "U";

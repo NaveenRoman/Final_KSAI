@@ -77,11 +77,15 @@ export function loadRazorpayScript(): Promise<boolean> {
         resolve(true);
         return;
       }
-      existing.addEventListener("load", () => resolve(true));
-      existing.addEventListener("error", () => {
-        scriptLoadingPromise = null;
-        resolve(false);
-      });
+      existing.addEventListener("load", () => resolve(true), { once: true });
+      existing.addEventListener(
+        "error",
+        () => {
+          scriptLoadingPromise = null;
+          resolve(false);
+        },
+        { once: true }
+      );
       return;
     }
 

@@ -57,6 +57,11 @@ model User {
   subscriptions              Subscription[]
   paymentOrders              PaymentOrder[]
   refunds                    PaymentRefund[]
+
+  @@index([role])
+  @@index([collegeId])
+  @@index([createdAt])
+  @@index([lastActiveDate])
 }
 
 model Contest {
@@ -198,6 +203,8 @@ model ChapterProgress {
   updatedAt   DateTime @updatedAt
 
   @@unique([userId, chapterId])
+  @@index([userId, isCompleted])
+  @@index([isCompleted, updatedAt])
 }
 
 model Enrollment {
@@ -210,6 +217,9 @@ model Enrollment {
   paymentId  String // Razorpay Payment ID (e.g. pay_Rzp987123)
   progress   Int      @default(0)
   createdAt  DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([courseId])
 }
 
 model Subscription {
@@ -327,6 +337,9 @@ model ActivityLog {
   metadata   String?
   createdAt  DateTime @default(now())
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([actionType, createdAt])
 }
 
 model Notification {
@@ -337,6 +350,8 @@ model Notification {
   read      Boolean  @default(false)
   createdAt DateTime @default(now())
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 model WeeklyGoal {

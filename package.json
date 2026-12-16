@@ -7,7 +7,10 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "postinstall": "node scripts/generate-client.js"
+    "postinstall": "node scripts/generate-client.js",
+    "test:performance": "node scripts/benchmark-performance.mjs --mode=fast",
+    "test:performance:scalability": "node tests/performance/scalability.test.mjs",
+    "test:performance:endurance": "node scripts/benchmark-performance.mjs --mode=endurance --minutes=60"
   },
   "dependencies": {
     "@google/genai": "^2.18.0",

@@ -1,0 +1,45 @@
+{
+  "bundleBudgets": {
+    "maxStaticTotalBytes": 20500000,
+    "maxSingleChunkBytes": 7200000,
+    "maxLogoPngBytes": 75000
+  },
+  "prodColdHomeBudgets": {
+    "maxFirstVisualMedianMs": 1000,
+    "maxUsableMedianMs": 1500,
+    "maxTransferKB": 750,
+    "maxApiCount": 0
+  },
+  "studentWarmBudgets": {
+    "maxFirstVisualMedianMs": 300,
+    "maxUsableMedianMs": 650,
+    "maxApiCount": {
+      "/dashboard": 1,
+      "/courses": 1,
+      "/courses/catalog": 1,
+      "/quiz-generator": 2,
+      "/certificates": 1,
+      "/leaderboard": 6,
+      "/settings": 1
+    }
+  },
+  "adminWarmBudgets": {
+    "maxFirstVisualMedianMs": 600,
+    "maxUsableMedianMs": 950,
+    "maxApiCount": 1
+  },
+  "scalability10kBudgets": {
+    "maxLeaderboardMs": 500,
+    "maxDashboardMs": 250,
+    "maxSubscriptionsPageMs": 500,
+    "maxCollegesListMs": 350
+  },
+  "enduranceBudgets": {
+    "minDurationMinutes": 60,
+    "minTransitions": 500,
+    "maxSustainedHeapGrowthMb": 35,
+    "maxDomNodeGrowth": 1500,
+    "maxHttp500s": 0,
+    "maxConsoleErrors": 0
+  }
+}
