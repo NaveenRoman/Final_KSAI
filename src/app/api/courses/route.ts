@@ -66,7 +66,18 @@ export async function GET() {
     const courses = await getCachedCurriculum("public_courses_catalog", async () => {
       let courses = await db.course.findMany({
         orderBy: { createdAt: "desc" },
-        include: { chapters: true },
+        include: {
+          chapters: {
+            select: {
+              id: true,
+              courseId: true,
+              title: true,
+              orderNumber: true,
+              explanation: true,
+              quizData: true,
+            },
+          },
+        },
       });
 
     // Re-seed C, C++, Python, Java catalog if empty, outdated, or chapters are missing
@@ -799,7 +810,10 @@ if (
     }));
   }, 60000);
 
-    return NextResponse.json({ success: true, courses });
+    return NextResponse.json(
+      { success: true, courses },
+      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+    );
   } catch (error) {
     console.error("Fetch Courses Error:", error);
     return NextResponse.json(

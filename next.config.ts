@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || ".next",
   outputFileTracingIncludes: {
-    "/api/**/*": [
+    "/api/practice/generate": [
       "./java/**/*.md",
       "./cpp/**/*.md",
       "./content/**/*.md",
