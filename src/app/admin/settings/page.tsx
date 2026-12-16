@@ -20,11 +20,7 @@ export default async function AdminSettingsPage() {
   const aiHealth = await getAiHealthSummary();
 
   // 4. Environment configuration checks (never exposing secrets)
-  const isGoogleOAuthConfigured = Boolean(
-    process.env.GOOGLE_CLIENT_ID &&
-    process.env.GOOGLE_CLIENT_SECRET &&
-    process.env.GOOGLE_CLIENT_ID.length > 5
-  );
+  const isEmailAuthActive = true;
 
   const isBetterAuthConfigured = Boolean(
     process.env.BETTER_AUTH_SECRET && process.env.BETTER_AUTH_SECRET.length > 8
@@ -121,17 +117,17 @@ export default async function AdminSettingsPage() {
 
             <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between">
               <div>
-                <strong className="text-slate-900 block">Google OAuth Provider</strong>
-                <span className="text-slate-500">Institutional SSO for Students &amp; Faculty</span>
+                <strong className="text-slate-900 block">Email &amp; OTP Authentication</strong>
+                <span className="text-slate-500">Verified Email Login, Signup &amp; Password Recovery</span>
               </div>
               <span
                 className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                  isGoogleOAuthConfigured
+                  isEmailAuthActive
                     ? "bg-emerald-100 text-emerald-800"
                     : "bg-slate-100 text-slate-600 border border-slate-200"
                 }`}
               >
-                {isGoogleOAuthConfigured ? "Configured" : "Not Configured"}
+                Active
               </span>
             </div>
 

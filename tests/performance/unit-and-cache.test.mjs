@@ -187,6 +187,28 @@ async function runTests() {
         !serializedMeta.includes("abc"),
       "getSanitizedDatabaseMetadata extracts Neon host/region/pooling without leaking credentials or DB path"
     );
+
+    const loginUi = fs.readFileSync(path.join(ROOT, "src/components/auth/LoginForm.tsx"), "utf8");
+    const signUpUi = fs.readFileSync(path.join(ROOT, "src/components/auth/SignUpForm.tsx"), "utf8");
+    const authConfig = fs.readFileSync(path.join(ROOT, "src/lib/auth.ts"), "utf8");
+    const loginApi = fs.readFileSync(path.join(ROOT, "src/app/api/auth/login/route.ts"), "utf8");
+    check(
+      !loginUi.includes("Continue with Google") &&
+        !loginUi.includes("OR CONTINUE WITH") &&
+        !signUpUi.includes("Continue with Google") &&
+        !signUpUi.includes("OR SIGN UP WITH EMAIL"),
+      "Auth forms remove Google OAuth UI and social dividers cleanly"
+    );
+    check(
+      !authConfig.includes("GOOGLE_CLIENT_ID") &&
+        !authConfig.includes("GOOGLE_CLIENT_SECRET") &&
+        !authConfig.includes("socialProviders"),
+      "Better Auth config disables Google provider and env var dependencies"
+    );
+    check(
+      !loginApi.includes("Continue with Google") && loginApi.includes("Forgot Password"),
+      "Login API guides existing passwordless accounts to Forgot Password recovery"
+    );
   } finally {
     globalThis.fetch = origFetch;
     for (const f of [tmpStore, tmpCur, tmpPerf, tmpDbMeta]) {
