@@ -31,7 +31,7 @@ function findChromePath() {
     if (fs.existsSync(c)) return c;
   }
   try {
-    const cmd = process.platform === "win32" ? "where chrome" : "which google-chrome || which chromium || which chromium-browser";
+    const cmd = process.platform === "win32" ? "where chrome" : "which chrome || which google-chrome || which chromium || which chromium-browser";
     const found = execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim().split(/\r?\n/)[0];
     if (found) return found;
   } catch {}
