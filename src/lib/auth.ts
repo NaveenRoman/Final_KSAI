@@ -35,6 +35,8 @@ export const auth = betterAuth({
         }
         return {
           emailVerified: true,
+          provider: "GOOGLE",
+          ...(profile.sub ? { googleId: profile.sub } : {}),
         };
       },
     },
@@ -78,10 +80,17 @@ export const auth = betterAuth({
           if ("passwordHash" in user) {
             delete user.passwordHash;
           }
+          // Security safeguard: Preserve existing user auth provider on account link
+          if ("provider" in user) {
+            delete user.provider;
+          }
           return { data: user };
         },
       },
     },
+  },
+  onAPIError: {
+    errorURL: "/auth",
   },
   baseURL:
     process.env.VERCEL_ENV === "preview" && process.env.VERCEL_URL

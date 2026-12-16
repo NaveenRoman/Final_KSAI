@@ -68,6 +68,22 @@ export function LoginForm({
 
   const forgotPasswordState = useMemo(() => validatePassword(forgotPassword), [forgotPassword]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const oauthError = new URLSearchParams(window.location.search).get("error");
+    if (!oauthError) return;
+    const normalized = oauthError.trim().toLowerCase();
+    const message =
+      normalized === "access_denied"
+        ? "Google Sign-In was cancelled. Please try again."
+        : normalized.includes("email_not_verified")
+        ? "Your Google account email must be verified to sign in."
+        : normalized === "state_mismatch"
+        ? "Google Sign-In session expired or mismatched. Please retry from www.knowledgestreamai.com."
+        : "Google Sign-In could not be completed. Please try again or use email and password.";
+    queueMicrotask(() => setError(message));
+  }, []);
+
   const handleSubmit = async (e?: React.FormEvent | React.KeyboardEvent) => {
     if (e) e.preventDefault();
 
@@ -125,6 +141,7 @@ export function LoginForm({
       await authClient.signIn.social({
         provider: "google",
         callbackURL: "/dashboard/student",
+        errorCallbackURL: "/auth",
       });
     } catch (err: any) {
       console.error("Google Sign-In Error:", err);

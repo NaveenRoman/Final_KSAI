@@ -43,7 +43,10 @@ export async function resolveStudentIdentity(
     if (!user) {
       const cookieStore = await cookies();
       const sessionTokenRaw =
+        cookieStore.get("__Secure-better-auth.session_token")?.value ||
+        cookieStore.get("__Secure-better-auth.session-token")?.value ||
         cookieStore.get("better-auth.session_token")?.value ||
+        cookieStore.get("better-auth.session-token")?.value ||
         cookieStore.get("sessionToken")?.value;
 
       if (sessionTokenRaw) {

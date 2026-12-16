@@ -24,7 +24,10 @@ export async function getAdminUser(req: Request) {
         try {
           const cookieStore = await cookies();
           sessionToken =
+            cookieStore.get("__Secure-better-auth.session_token")?.value ||
+            cookieStore.get("__Secure-better-auth.session-token")?.value ||
             cookieStore.get("better-auth.session_token")?.value ||
+            cookieStore.get("better-auth.session-token")?.value ||
             cookieStore.get("sessionToken")?.value ||
             "";
         } catch (e) {
@@ -68,7 +71,10 @@ export const requireAdminPage = cache(async () => {
   if (!user) {
     const cookieStore = await cookies();
     const sessionToken =
+      cookieStore.get("__Secure-better-auth.session_token")?.value ||
+      cookieStore.get("__Secure-better-auth.session-token")?.value ||
       cookieStore.get("better-auth.session_token")?.value ||
+      cookieStore.get("better-auth.session-token")?.value ||
       cookieStore.get("sessionToken")?.value;
 
     if (sessionToken) {

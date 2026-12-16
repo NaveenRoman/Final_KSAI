@@ -17,7 +17,10 @@ export async function getAuthenticatedUser(): Promise<AuthenticatedUser | null> 
   try {
     const cookieStore = await cookies();
     const sessionTokenRaw =
+      cookieStore.get("__Secure-better-auth.session_token")?.value ||
+      cookieStore.get("__Secure-better-auth.session-token")?.value ||
       cookieStore.get("better-auth.session_token")?.value ||
+      cookieStore.get("better-auth.session-token")?.value ||
       cookieStore.get("sessionToken")?.value;
 
     // 1. Better Auth session lookup

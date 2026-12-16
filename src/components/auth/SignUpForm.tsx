@@ -208,6 +208,7 @@ export function SignUpForm({ onSubmitSuccess, onSwitchToLogin, googlePrefill }: 
       await authClient.signIn.social({
         provider: "google",
         callbackURL: "/dashboard/student",
+        errorCallbackURL: "/auth",
       });
     } catch (err: any) {
       console.error("Google Sign-In Error:", err);

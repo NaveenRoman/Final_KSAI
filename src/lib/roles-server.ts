@@ -47,7 +47,10 @@ export async function getAuthenticatedUser(req?: Request): Promise<AuthContextUs
         try {
           const cookieStore = await cookies();
           sessionToken =
+            cookieStore.get("__Secure-better-auth.session_token")?.value ||
+            cookieStore.get("__Secure-better-auth.session-token")?.value ||
             cookieStore.get("better-auth.session_token")?.value ||
+            cookieStore.get("better-auth.session-token")?.value ||
             cookieStore.get("sessionToken")?.value ||
             "";
         } catch {}
