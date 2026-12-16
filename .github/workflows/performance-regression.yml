@@ -74,18 +74,26 @@ jobs:
       - name: Synthetic database scalability benchmark (100 / 1k / 10k students)
         run: npm run test:performance:scalability
 
-      - name: Production build & cold/bundle budgets (ephemeral CI PostgreSQL)
+      - name: Initialize ephemeral CI PostgreSQL schema & build
+        env:
+          DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          DIRECT_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
+          NODE_ENV: production
+        run: |
+          npx prisma generate --schema=prisma/schema.postgresql.prisma
+          npx prisma db push --schema=prisma/schema.postgresql.prisma --skip-generate
+          npm run build
+
+      - name: Verify Chrome & run cold + bundle performance budgets
         env:
           DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
           DIRECT_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
           KSAI_PROD_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
           BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
-          NODE_ENV: production
           CHROME_PATH: ${{ steps.setup-chrome.outputs.chrome-path }}
         run: |
-          npx prisma generate --schema=prisma/schema.postgresql.prisma
-          npx prisma db push --schema=prisma/schema.postgresql.prisma --skip-generate
-          npm run build
+          "${CHROME_PATH}" --version || google-chrome --version || chrome --version
           node scripts/benchmark-performance.mjs --mode=fast --skip-dev
 
       - name: Print benchmark report on failure

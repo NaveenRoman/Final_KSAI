@@ -195,11 +195,13 @@ async function launchBrowserAndServer(cmdArgs, port, cdpPort, envExtra = {}, ins
   const baseUrl = `http://127.0.0.1:${port}`;
   await waitForServer(baseUrl, 90000);
 
+  const chromeErr = [];
   const chrome = spawn(
     chromePath,
     [
       "--headless=new",
       "--no-sandbox",
+      "--disable-setuid-sandbox",
       "--disable-dev-shm-usage",
       `--remote-debugging-port=${cdpPort}`,
       `--user-data-dir=${userDataDir}`,
@@ -210,7 +212,14 @@ async function launchBrowserAndServer(cmdArgs, port, cdpPort, envExtra = {}, ins
     ],
     { stdio: ["ignore", "ignore", "pipe"] }
   );
-  const { wsUrl, targetId } = await waitForCdp(cdpPort);
+  chrome.stderr.on("data", (d) => chromeErr.push(String(d).slice(0, 400)));
+  let wsUrl;
+  let targetId;
+  try {
+    ({ wsUrl, targetId } = await waitForCdp(cdpPort));
+  } catch (err) {
+    throw new Error(`${err.message} (chromePath=${chromePath}, stderr=${chromeErr.join("").slice(0, 500)})`);
+  }
   const cdp = new CdpClient(wsUrl);
   await cdp.connect();
   await cdp.send("Page.enable");
