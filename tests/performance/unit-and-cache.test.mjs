@@ -141,6 +141,30 @@ async function runTests() {
 
     const clientStoreSrc = fs.readFileSync(path.join(ROOT, "src/lib/app-client-store.ts"), "utf8");
     check(clientStoreSrc.includes("BroadcastChannel") && clientStoreSrc.includes("authEpoch"), "app-client-store enforces authEpoch and cross-tab sync");
+
+    // 3. Runtime WebSocket, public catalog CDN cache safety, and region configuration checks
+    check(typeof globalThis.WebSocket === "function", `Global WebSocket is available on Node ${process.version}`);
+
+    const pubCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/courses/route.ts"), "utf8");
+    check(
+      !pubCoursesSrc.includes("cookies(") &&
+        !pubCoursesSrc.includes("headers(") &&
+        pubCoursesSrc.includes("s-maxage=30, stale-while-revalidate=30") &&
+        !pubCoursesSrc.includes("challenges: true"),
+      "/api/courses is strictly public, strips challenges, and caps CDN staleness at <= 60s"
+    );
+
+    const adminCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/admin/courses/route.ts"), "utf8");
+    check(
+      adminCoursesSrc.includes('invalidateCurriculumCache("public_courses_catalog")'),
+      "Admin course mutations invalidate in-memory public_courses_catalog cache"
+    );
+
+    const myCoursesSrc = fs.readFileSync(path.join(ROOT, "src/app/api/courses/my-courses/route.ts"), "utf8");
+    check(myCoursesSrc.includes("private, no-store"), "/api/courses/my-courses keeps private, no-store header");
+
+    const vercelCfg = JSON.parse(fs.readFileSync(path.join(ROOT, "vercel.json"), "utf8"));
+    check(Array.isArray(vercelCfg.regions) && vercelCfg.regions.length === 1 && vercelCfg.regions[0] === "sin1", "vercel.json sets single Hobby-compatible sin1 region matching Neon Singapore");
   } finally {
     globalThis.fetch = origFetch;
     for (const f of [tmpStore, tmpCur, tmpPerf]) {

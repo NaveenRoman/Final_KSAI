@@ -131,19 +131,30 @@ async function waitForCdp(port, timeoutMs = 20000) {
   throw new Error(`Timed out waiting for Chrome CDP on port ${port}`);
 }
 
+function assertWebSocketSupport() {
+  if (typeof globalThis.WebSocket !== "function") {
+    throw new Error(
+      `Global WebSocket is unavailable in Node ${process.version}. Use Node.js 22+ LTS or supply a WebSocket polyfill.`
+    );
+  }
+}
+
 class CdpClient {
   constructor(wsUrl) {
+    assertWebSocketSupport();
     this.ws = new WebSocket(wsUrl);
     this.id = 0;
     this.pending = new Map();
     this.listeners = new Map();
+    this._onMessage = null;
+    this._onClose = null;
   }
   async connect() {
     await new Promise((resolve, reject) => {
       this.ws.addEventListener("open", resolve, { once: true });
-      this.ws.addEventListener("error", reject, { once: true });
+      this.ws.addEventListener("error", () => reject(new Error("CDP WebSocket connection failed")), { once: true });
     });
-    this.ws.addEventListener("message", (evt) => {
+    this._onMessage = (evt) => {
       const msg = JSON.parse(evt.data);
       if (msg.id && this.pending.has(msg.id)) {
         const { resolve, reject } = this.pending.get(msg.id);
@@ -153,11 +164,13 @@ class CdpClient {
       } else if (msg.method) {
         for (const cb of this.listeners.get(msg.method) || []) cb(msg.params);
       }
-    });
-    this.ws.addEventListener("close", () => {
+    };
+    this._onClose = () => {
       for (const { reject } of this.pending.values()) reject(new Error("CDP WebSocket closed"));
       this.pending.clear();
-    });
+    };
+    this.ws.addEventListener("message", this._onMessage);
+    this.ws.addEventListener("close", this._onClose);
   }
   send(method, params = {}, timeoutMs = 20000) {
     const id = ++this.id;
@@ -198,6 +211,11 @@ class CdpClient {
   }
   close() {
     try {
+      if (this._onMessage) this.ws.removeEventListener("message", this._onMessage);
+      if (this._onClose) this.ws.removeEventListener("close", this._onClose);
+      for (const { reject } of this.pending.values()) reject(new Error("CDP client closed"));
+      this.pending.clear();
+      this.listeners.clear();
       this.ws.close();
     } catch {}
   }
@@ -666,6 +684,8 @@ async function runFastMode() {
   const outPath = parseArgs().output || path.join(ROOT, ".next/perf-fast-report.json");
 
   try {
+  assertWebSocketSupport();
+  console.log(`[Perf] Runtime: Node ${process.version} | WebSocket=${typeof globalThis.WebSocket}`);
   console.log("=== 1. Unit, Privacy & Leak-Prevention Suite ===");
   execSync("node tests/performance/unit-and-cache.test.mjs", { cwd: ROOT, stdio: "inherit" });
 

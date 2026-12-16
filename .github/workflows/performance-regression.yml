@@ -34,7 +34,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: "22"
           cache: "npm"
 
       - name: Install Chrome for cold production CDP benchmark
@@ -96,7 +96,8 @@ jobs:
           set -o pipefail
           CHROME_PATH="${CHROME_PATH:-$(command -v chrome || command -v google-chrome || command -v chromium || command -v chromium-browser || true)}"
           export CHROME_PATH
-          echo "Resolved CHROME_PATH=$CHROME_PATH" | tee ci-bench-diagnostics.log
+          echo "Node=$(node -v) WebSocket=$(node -e 'console.log(typeof globalThis.WebSocket)')" | tee ci-bench-diagnostics.log
+          echo "Resolved CHROME_PATH=$CHROME_PATH" | tee -a ci-bench-diagnostics.log
           "$CHROME_PATH" --version 2>&1 | tee -a ci-bench-diagnostics.log
           node scripts/benchmark-performance.mjs --mode=fast --skip-dev 2>&1 | tee -a ci-bench-diagnostics.log
 

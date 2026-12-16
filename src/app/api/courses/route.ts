@@ -812,7 +812,7 @@ if (
 
     return NextResponse.json(
       { success: true, courses },
-      { headers: { "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300" } }
+      { headers: { "Cache-Control": "public, s-maxage=30, stale-while-revalidate=30" } }
     );
   } catch (error) {
     console.error("Fetch Courses Error:", error);
