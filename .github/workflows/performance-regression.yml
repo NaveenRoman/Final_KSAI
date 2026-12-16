@@ -77,6 +77,7 @@ jobs:
       - name: Production build & cold/bundle budgets (ephemeral CI PostgreSQL)
         env:
           DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
+          DIRECT_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
           KSAI_PROD_DATABASE_URL: postgresql://ci_user:ci_password@127.0.0.1:5432/ksai_ci
           BETTER_AUTH_SECRET: ksai-ci-ephemeral-test-secret-key-01
           NODE_ENV: production
