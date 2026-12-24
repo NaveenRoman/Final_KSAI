@@ -415,7 +415,7 @@ export default function DashboardPage() {
                   >
                     Explore More Courses
                   </h2>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
                     {discoveryCourses.slice(0, 4).map((course) => (
                       <button
                         key={course.id}
@@ -521,14 +521,14 @@ export default function DashboardPage() {
                     max={20}
                     value={editTargetChapters}
                     onChange={(e) => setEditTargetChapters(Number(e.target.value))}
-                    className="w-full accent-[var(--brand-blue)] cursor-pointer"
+                    className="w-full h-2 rounded-full bg-[var(--bg-elevated)] accent-cyan-500 appearance-none cursor-pointer"
                   />
                 </label>
 
                 <label className="block space-y-1.5 text-sm">
                   <span className="flex justify-between font-medium">
                     <span>Quiz questions per week</span>
-                    <span className="text-[var(--accent-purple)] font-semibold tabular-nums">
+                    <span className="text-[var(--brand-cyan)] font-semibold tabular-nums">
                       {editTargetQuizzes}
                     </span>
                   </span>
@@ -539,7 +539,7 @@ export default function DashboardPage() {
                     step={5}
                     value={editTargetQuizzes}
                     onChange={(e) => setEditTargetQuizzes(Number(e.target.value))}
-                    className="w-full accent-[var(--accent-purple)] cursor-pointer"
+                    className="w-full h-2 rounded-full bg-[var(--bg-elevated)] accent-cyan-500 appearance-none cursor-pointer"
                   />
                 </label>
 
@@ -556,7 +556,7 @@ export default function DashboardPage() {
                     max={30}
                     value={editTargetAIChats}
                     onChange={(e) => setEditTargetAIChats(Number(e.target.value))}
-                    className="w-full accent-[var(--brand-cyan)] cursor-pointer"
+                    className="w-full h-2 rounded-full bg-[var(--bg-elevated)] accent-cyan-500 appearance-none cursor-pointer"
                   />
                 </label>
               </div>

@@ -143,7 +143,7 @@ export function WelcomeHeader({
   if (streak > 0) academicMetaParts.push(`${streak}-day streak`);
 
   return (
-    <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between pb-5 border-b border-[var(--border-subtle)]">
+    <header className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between pb-5 border-b border-[var(--border-subtle)]">
       {/* Left: Mobile drawer button + Greeting */}
       <div className="flex items-start sm:items-center gap-3 min-w-0">
         <button
@@ -156,7 +156,7 @@ export function WelcomeHeader({
         </button>
 
         <div className="min-w-0">
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)] truncate">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text-primary)] leading-tight">
             {greeting}, {firstName}
           </h1>
           <p className="text-sm text-[var(--text-muted)] mt-1 truncate">
@@ -166,9 +166,9 @@ export function WelcomeHeader({
       </div>
 
       {/* Right: Search, Bell, Profile, Primary CTA */}
-      <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap shrink-0">
+      <div className="flex items-center gap-2.5 flex-wrap sm:flex-nowrap min-w-0 shrink-0">
         {/* Search */}
-        <div className="relative flex-1 sm:flex-none min-w-[160px]" ref={searchRef}>
+        <div className="relative flex-1 min-w-[160px] xl:flex-none xl:w-56" ref={searchRef}>
           <Search
             size={15}
             aria-hidden="true"
@@ -195,7 +195,7 @@ export function WelcomeHeader({
             }}
             aria-label="Search your courses"
             placeholder="Search courses..."
-            className="w-full sm:w-52 lg:w-60 h-10 pl-9 pr-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-cyan)] transition-colors"
+            className="w-full h-10 pl-9 pr-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--brand-cyan)] transition-colors"
           />
 
           {searchOpen && searchQuery.trim().length > 0 && (
@@ -357,15 +357,17 @@ export function WelcomeHeader({
           )}
         </div>
 
-        {/* ONE Clear Primary Action */}
-        <button
-          type="button"
-          onClick={primaryAction.onClick}
-          className="ks-btn-primary hidden sm:inline-flex rounded-xl h-10 px-4 text-sm font-semibold whitespace-nowrap"
-        >
-          <span>{primaryAction.label}</span>
-          <ArrowRight size={15} aria-hidden="true" />
-        </button>
+        {/* ONE Clear Primary Action (omit duplicate when empty-state card already shows Explore Catalog) */}
+        {activeCourse && (
+          <button
+            type="button"
+            onClick={primaryAction.onClick}
+            className="ks-btn-primary hidden sm:inline-flex rounded-xl h-10 px-4 text-sm font-semibold whitespace-nowrap shrink-0"
+          >
+            <span>{primaryAction.label}</span>
+            <ArrowRight size={15} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </header>
   );

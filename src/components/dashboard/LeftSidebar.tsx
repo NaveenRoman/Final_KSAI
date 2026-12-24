@@ -265,7 +265,7 @@ export function LeftSidebar({
       <aside
         aria-label="Student sidebar navigation"
         className={`hidden md:flex flex-col justify-between transition-all duration-200 z-30 border-r shrink-0 bg-[var(--bg-secondary)] border-[var(--border-subtle)] text-[var(--text-primary)] ${
-          fullHeight ? "h-screen sticky top-0" : "h-[calc(100vh-4rem)] sticky top-16"
+          fullHeight ? "h-[100dvh] sticky top-0 self-start" : "h-[calc(100dvh-4rem)] sticky top-16 self-start"
         } ${collapsed ? "w-16" : "w-60"}`}
       >
         {/* Top Brand + Collapse Control */}
