@@ -57,13 +57,40 @@ def generate_response(prompt: str):
 # CODENTHRA AI TEACHING ENGINE
 # =========================================================
 
+TEACH_MODELS = [
+    os.getenv("GEMINI_TEACH_MODEL", "gemini-3.1-flash-lite"),
+    "gemini-3.6-flash",
+    "gemini-3.5-flash",
+    "gemini-3.8-flash",
+]
+
+
+def _extract_candidate_text(response) -> str:
+    """Concatenate all non-thought text parts from the first candidate."""
+    candidates = getattr(response, "candidates", None) or []
+    if candidates:
+        content = getattr(candidates[0], "content", None)
+        parts = getattr(content, "parts", None) or []
+        chunks = [
+            p.text
+            for p in parts
+            if not getattr(p, "thought", False) and isinstance(getattr(p, "text", None), str)
+        ]
+        if chunks:
+            return "".join(chunks).strip()
+        finish_reason = getattr(candidates[0], "finish_reason", None)
+        if finish_reason:
+            print(f"[GEMINI] finish_reason={finish_reason}")
+    return (getattr(response, "text", None) or "").strip()
+
+
 def generate_teaching_response(
     prompt: str,
     system_instruction: str = "",
     response_mime_type: str = None,
-    max_output_tokens: int = 4000,
+    max_output_tokens: int = 4096,
 ):
-    models_to_try = PRIMARY_MODELS[:MAX_MODEL_ATTEMPTS]
+    models_to_try = TEACH_MODELS[:MAX_MODEL_ATTEMPTS]
 
     last_error = None
     for attempt_idx, model_name in enumerate(models_to_try):
@@ -80,8 +107,9 @@ def generate_teaching_response(
                 contents=prompt,
                 config=types.GenerateContentConfig(**config_kwargs),
             )
-            if response and response.text:
-                return response.text
+            text = _extract_candidate_text(response)
+            if text:
+                return text
         except Exception as e:
             last_error = e
             err_str = str(e)

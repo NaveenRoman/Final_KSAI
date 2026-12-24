@@ -68,6 +68,9 @@ export interface GeminiCallResult {
   latencyMs?: number;
   inputTokens?: number;
   outputTokens?: number;
+  thoughtsTokens?: number;
+  finishReason?: string;
+  truncated?: boolean;
   status?: number;
   error?: string;
   retryAfterSeconds?: number;
@@ -609,11 +612,26 @@ export async function callGeminiWithResilience(
           // SUCCESS 200
           if (response.ok) {
             const data = await response.json();
-            const textOutput =
-              data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || "";
+            const candidate = data?.candidates?.[0];
+            const parts: Array<{ text?: string; thought?: boolean }> = Array.isArray(
+              candidate?.content?.parts
+            )
+              ? candidate.content.parts
+              : [];
+            const textOutput = parts
+              .filter((part) => !part?.thought && typeof part?.text === "string")
+              .map((part) => part.text as string)
+              .join("")
+              .trim();
+            const finishReason: string | undefined =
+              typeof candidate?.finishReason === "string"
+                ? candidate.finishReason
+                : undefined;
+            const truncated = finishReason === "MAX_TOKENS";
 
             const inputTokens = data?.usageMetadata?.promptTokenCount;
             const outputTokens = data?.usageMetadata?.candidatesTokenCount;
+            const thoughtsTokens = data?.usageMetadata?.thoughtsTokenCount;
             const now = Date.now();
             const endToEndLatencyMs = now - overallStartTime;
 
@@ -654,6 +672,9 @@ export async function callGeminiWithResilience(
               fallbackLatencyMs: fallbackLatencyMs ?? undefined,
               inputTokens,
               outputTokens,
+              thoughtsTokens,
+              finishReason,
+              truncated,
               status: 200,
               fallbackSelected: modelIndex > 0 ? currentModel : null,
               requestId,

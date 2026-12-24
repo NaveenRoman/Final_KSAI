@@ -255,6 +255,7 @@ export default function CourseChapterPage() {
             chapter: currentChapter?.title || `${courseSlug.toUpperCase()} Chapter`,
             topic: title,
             content,
+            learningMemory: learningMemory || "",
 
             question: `
 You are the Live Teacher inside KnowledgeStream AI.
@@ -750,7 +751,7 @@ const handleTeachingRequest = async (
           mode: effectiveMode,
           image: activeImage?.base64,
           imageMimeType: activeImage?.mime,
-          history: chatMessages.slice(-6).map((m) => ({ role: m.sender === "user" ? "user" : "model", content: m.text })),
+          history: chatMessages.slice(-12).map((m) => ({ role: m.sender === "user" ? "user" : "model", content: m.text })),
         }),
       }
     );

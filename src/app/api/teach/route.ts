@@ -1,6 +1,11 @@
 import { NextResponse } from "next/server";
 import { callGeminiWithResilience } from "@/lib/ai/gemini-client";
+import { GEMINI_LITE_MODEL, GEMINI_PRIMARY_MODEL, GEMINI_FALLBACK_MODELS } from "@/lib/ai/gemini-config";
 import { resolveStudentIdentity } from "@/lib/ai/student-resolver";
+import {
+  buildDetailedTeachingPrompt,
+  type RawHistoryMessage,
+} from "@/lib/ai/teaching-prompt";
 
 export const dynamic = "force-dynamic";
 
@@ -14,150 +19,21 @@ interface TeachRequestBody {
   askedQuestion?: string;
   studentAnswer?: string;
   answer?: string;
-  history?: Array<{ role: string; content: string }>;
+  history?: RawHistoryMessage[];
   learningMemory?: string;
+  learning_memory?: string;
+  alreadyTaught?: string[];
 }
 
 /**
- * Builds teaching prompt for Gemini AI model
+ * Builds teaching prompt for Gemini AI model with full conversation history,
+ * intent awareness, progressive lesson structure, and anti-repetition rules.
  */
-function buildGeminiTeachPrompt(body: TeachRequestBody): string {
-  const { course, chapter, topic, content, question, mode, askedQuestion } = body;
-
-  const isChatMode =
-    mode === "chat" ||
-    mode === "explain" ||
-    mode === "example" ||
-    mode === "visual" ||
-    mode === "question" ||
-    mode === "confused";
-
-  if (isChatMode) {
-    const studentQuestion = (question || "").trim() || "Can you explain this concept?";
-    const lessonSnippet = (content || "").slice(0, 3000).trim();
-
-    return `You are Codenthra AI, an expert programming teacher and mentor inside KnowledgeStream AI.
-A student is currently studying ${course || "Programming"} and has asked you a question.
-
-STUDENT QUESTION:
-${studentQuestion}
-
-CONTEXT:
-Course: ${course || "Programming"}
-Chapter: ${chapter || "General"}
-Current Topic: ${topic || "General"}
-${lessonSnippet ? `\nRELEVANT LESSON MATERIAL (for reference context only):\n${lessonSnippet}` : ""}
-
-TEACHING INSTRUCTIONS:
-1. Address the student's question directly, accurately, and pedagogically as your top priority.
-2. If the student asks for an example, provide a clean, concise, runnable code example with clear comments.
-3. If the student asks about a concept (such as class vs. object, syntax, or keywords), explain the intuition clearly with a simple real-world analogy.
-4. Do NOT dump the entire lesson material, table of contents, or syllabus.
-5. Sound warm, patient, and conversational like a senior engineer mentor guiding a junior student.
-6. Keep the response focused and concise (2-4 clear paragraphs).`;
-  }
-
-  if (mode === "resume-check") {
-    return `You are the KnowledgeStream AI Live Teacher.
-A student has returned to resume their ${course || "Programming"} course.
-Create a short return-to-learning checkpoint.
-
-CHAPTER: ${chapter || ""}
-RESUME POINT: ${topic || ""}
-${content ? `\nLESSON CONTEXT:\n${content.slice(0, 2000)}` : ""}
-
-Respond ONLY with a JSON object in this exact schema:
-{
-  "recap": "2-3 short sentences summarizing what the student learned before reaching this resume topic.",
-  "questions": [
-    "Short question 1 testing previously learned material",
-    "Short question 2 testing previously learned material"
-  ]
-}
-
-Rules:
-- Exactly 2 short questions.
-- Test previously learned fundamentals, not future unreached topics.
-- Do not include markdown code fences or conversational text outside the JSON object.`;
-  }
-
-  if (mode === "evaluate" || mode === "evaluate-checkpoint") {
-    return `You are Codenthra AI Teacher inside KnowledgeStream AI.
-Evaluate the student's answer to this checkpoint question.
-
-COURSE: ${course || "Programming"}
-CHAPTER: ${chapter || ""}
-TOPIC: ${topic || ""}
-LESSON CONTENT:
-${content || ""}
-
-QUESTION:
-${askedQuestion || question || "Explain the core concept."}
-
-STUDENT ANSWER:
-${body.studentAnswer || body.answer || question}
-
-Respond ONLY with a JSON object in this exact shape:
-{
-  "score": <number between 0 and 100>,
-  "result": "<CORRECT | GOOD | PARTIAL | WEAK | INCORRECT>",
-  "understood": <boolean>,
-  "appreciation": "<short encouraging phrase>",
-  "whatWasCorrect": "<what the student articulated accurately>",
-  "whatIsMissing": "<what crucial concept was missing or misunderstood>",
-  "explanation": "<crystal-clear explanation addressing any gap>",
-  "feedback": "<encouraging spoken feedback for student>"
-}`;
-  }
-
-  if (mode === "reteach") {
-    return `You are Codenthra AI Teacher inside KnowledgeStream AI.
-A student needs a simpler re-explanation of this section.
-
-COURSE: ${course || "Programming"}
-CHAPTER: ${chapter || ""}
-TOPIC: ${topic || ""}
-
-SOURCE CONTENT:
-${content || ""}
-
-INSTRUCTION:
-${question || "Explain this topic with a vivid, simple real-world analogy and short sentences."}
-
-TEACHING RULES:
-1. Speak directly to the student in a warm, patient, encouraging teacher voice.
-2. Use a simple real-world analogy to make the intuition effortless.
-3. Keep sentences concise, clear, and engaging for live audio and reading.
-4. Avoid unnecessary jargon or dumping of large code blocks.
-5. End with one memorable takeaway.`;
-  }
-
-  return `You are Codenthra AI Teacher inside KnowledgeStream AI.
-You are teaching this section in real time to a student.
-
-COURSE: ${course || "Programming"}
-CHAPTER: ${chapter || ""}
-TOPIC: ${topic || ""}
-
-SOURCE MATERIAL TO TEACH:
-${content || ""}
-
-SPECIFIC INSTRUCTION:
-${question || "Teach this concept clearly and thoroughly."}
-
-TEACHING RULES:
-1. Teach the ACTUAL source material above sequentially, covering its core definition, architectural/conceptual mechanics, key terms, and any code walkthrough.
-2. If the source material mentions historical origin (e.g. James Gosling 1995, Sun Microsystems), explain it briefly.
-3. If it covers architectural principles (e.g. Write Once Run Anywhere, javac compiler, bytecode .class, JVM execution and platform dependence), explain each step clearly.
-4. If it has code (e.g. FeatureDemo.java), walk through what each line does, including class declaration, main method, API calls, byte-to-megabyte conversion arithmetic (1024 * 1024), and expected output.
-5. If the source material contains a table (such as the 12 primary features or language comparisons), explain each row and column comparative meaning in clear, conversational English rather than summarizing or omitting rows. Do not read raw pipe symbols.
-6. If the source material contains bullet points or numbered lists (such as Major Application Areas), explain EACH item and its real-world software role in detail. Do NOT skip, combine, or omit any item.
-7. Sound like an expert, patient teacher sitting beside the student.
-8. Do not jump ahead to future sections.
-9. Keep the explanation engaging, informative, and easy to follow.
-10. If the source material contains code blocks or callout notes, walk through each line and explain the key insights directly.
-11. If the source material contains a diagram (such as a Mermaid flowchart or architecture pipeline), explain each meaningful node, label, relationship, arrow direction, and sequence in simple language. Connect the explanation directly to the visual elements of the diagram.
-12. If the source material contains an interactive exercise or practice section, explain the objective, prerequisites, instructions, and expected result in detail. Clearly explain that code execution, testing, and diagnostics happen in the interactive editor workspace. Do not treat an exercise as taught by merely reading its heading.`;
+function buildGeminiTeachPrompt(body: TeachRequestBody) {
+  return buildDetailedTeachingPrompt({
+    ...body,
+    learningMemory: body.learningMemory || body.learning_memory || "",
+  });
 }
 
 /**
@@ -509,26 +385,52 @@ async function callGeminiDirectly(
   studentId?: string,
   isGuest?: boolean,
   limitRpm?: number
-): Promise<{ text: string | null; status?: number; retryAfterSeconds?: number }> {
-  const prompt = buildGeminiTeachPrompt(body);
-  const isChatMode =
-    body.mode === "chat" ||
-    body.mode === "explain" ||
-    body.mode === "example" ||
-    body.mode === "visual" ||
-    body.mode === "question" ||
-    body.mode === "confused";
+): Promise<{
+  text: string | null;
+  status?: number;
+  retryAfterSeconds?: number;
+  finishReason?: string;
+  truncated?: boolean;
+  model?: string;
+  intent?: string;
+}> {
+  const { prompt, systemInstruction, intent } = buildGeminiTeachPrompt(body);
   const isResumeMode = body.mode === "resume-check";
+  const isEvalMode = body.mode === "evaluate" || body.mode === "evaluate-checkpoint";
+  const isQuestionMode = body.mode === "question";
+
+  // Empirically verified on live endpoint: gemini-3.1-flash-lite returns complete
+  // detailed responses in ~4.8s with 0 wasted thinking tokens, whereas gemini-3.6-flash
+  // and gemini-3.5-flash spend 600-726 thinking tokens and routinely exceed 15-24s.
+  const teachPrimaryModel = process.env.GEMINI_TEACH_MODEL || GEMINI_LITE_MODEL;
+  const teachFallbackModels: string[] = [
+    GEMINI_PRIMARY_MODEL,
+    ...GEMINI_FALLBACK_MODELS.filter(
+      (m: string) => m !== teachPrimaryModel && m !== GEMINI_PRIMARY_MODEL
+    ),
+  ];
+
+  const maxOutputTokens = isResumeMode
+    ? 1024
+    : isEvalMode
+    ? 2048
+    : isQuestionMode
+    ? 1024
+    : 4096;
 
   const result = await callGeminiWithResilience({
     service: "teach",
     studentId,
     isGuest,
     limitRpm,
+    model: teachPrimaryModel,
+    fallbackModels: teachFallbackModels,
+    timeoutMs: 25000,
+    systemInstruction,
     prompt,
-    temperature: isResumeMode ? 0.1 : isChatMode ? 0.4 : 0.3,
-    maxOutputTokens: isResumeMode ? 1024 : isChatMode ? 1536 : 2500,
-    responseMimeType: isResumeMode ? "application/json" : undefined,
+    temperature: isResumeMode || isEvalMode ? 0.1 : 0.4,
+    maxOutputTokens,
+    responseMimeType: isResumeMode || isEvalMode ? "application/json" : undefined,
   });
 
   if (result.status === 429) {
@@ -538,18 +440,30 @@ async function callGeminiDirectly(
   if (result.success && result.text) {
     let aiText = result.text.trim();
     if (
-      (body.mode === "evaluate" ||
-        body.mode === "evaluate-checkpoint" ||
-        body.mode === "resume-check") &&
+      (isEvalMode || isResumeMode) &&
       aiText.startsWith("```")
     ) {
       aiText = aiText.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/i, "").trim();
     }
-    console.log(`[TEACH API] Successfully answered via direct Gemini (${result.model})`);
-    return { text: aiText, status: 200 };
+    if (result.truncated) {
+      console.warn(
+        `[TEACH API] Response reached MAX_TOKENS on model=${result.model} intent=${intent}`
+      );
+    }
+    console.log(
+      `[TEACH API] Successfully answered via direct Gemini (${result.model}, intent=${intent}, finishReason=${result.finishReason || "unknown"})`
+    );
+    return {
+      text: aiText,
+      status: 200,
+      finishReason: result.finishReason,
+      truncated: result.truncated,
+      model: result.model,
+      intent,
+    };
   }
 
-  return { text: null, status: result.status };
+  return { text: null, status: result.status, intent };
 }
 
 export async function POST(request: Request) {
@@ -613,9 +527,16 @@ export async function POST(request: Request) {
           intent: "teach",
           mode: body.mode || "live-teaching",
           response: geminiResult.text,
+          teachingIntent: geminiResult.intent,
+          finishReason: geminiResult.finishReason,
+          truncated: Boolean(geminiResult.truncated),
+          model: geminiResult.model,
         },
         response: geminiResult.text,
         provider: "gemini_direct",
+        model: geminiResult.model,
+        finishReason: geminiResult.finishReason,
+        truncated: Boolean(geminiResult.truncated),
       });
     }
 
@@ -630,7 +551,7 @@ export async function POST(request: Request) {
     if (targetUrl) {
       try {
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 2000);
+        const timeoutId = setTimeout(() => controller.abort(), 8000);
 
         const backendHeaders: Record<string, string> = { "Content-Type": "application/json" };
         if (process.env.INTERNAL_API_SECRET) {

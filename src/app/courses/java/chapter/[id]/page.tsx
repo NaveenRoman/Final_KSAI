@@ -230,6 +230,7 @@ const explainLiveTeacherUnit = async (
           chapter: currentChapter?.title || "Java Chapter",
           topic: title,
           content,
+          learningMemory: learningMemory || "",
 
           question: `
 You are the Live Teacher inside KnowledgeStream AI.
@@ -733,7 +734,7 @@ if (currentLesson) {
           content: getLessonContent(),
           question: question.trim(),
           mode: mode,
-          history: chatMessages.slice(-6).map((m) => ({
+          history: chatMessages.slice(-12).map((m) => ({
             role: m.sender === "user" ? "user" : "model",
             content: m.text,
           })),
