@@ -6,6 +6,50 @@ Universal Language Support: Java, Python, C, C++, JavaScript, TypeScript.
 Zero generic arithmetic fallback. Full concept integrity. Multi-file & package support.
 """
 
+import re as _re
+
+
+def normalize_category_and_level(
+    student_category: str = "",
+    practice_level: str = "",
+    level: str = "beginner",
+    iteration: int = 1,
+    allow_iteration_rotation: bool = False,
+):
+    """Canonicalize Difficulty (beginner|intermediate|advanced) and Practice Level (1|2|3)."""
+    raw_cat = str(student_category or "").lower().strip()
+    raw_lvl = str(level or "beginner").lower().strip()
+
+    if "adv" in raw_cat:
+        category = "advanced"
+    elif "int" in raw_cat:
+        category = "intermediate"
+    elif "beg" in raw_cat:
+        category = "beginner"
+    elif "adv" in raw_lvl:
+        category = "advanced"
+    elif "int" in raw_lvl:
+        category = "intermediate"
+    else:
+        category = "beginner"
+
+    def _extract_level(text: str):
+        s = str(text or "").lower().strip()
+        if not s or s in ("undefined", "none", "null"):
+            return ""
+        m = _re.search(r"(?:^|[\s_-])(?:level\s*|l)?([123])(?:$|[\s_-])", s)
+        return m.group(1) if m else ""
+
+    sub_level = _extract_level(practice_level)
+    if not sub_level:
+        sub_level = _extract_level(raw_lvl) or "1"
+        if allow_iteration_rotation and int(iteration or 1) > 1:
+            base_num = int(sub_level)
+            sub_level = str(((base_num - 1 + (int(iteration) - 1)) % 3) + 1)
+
+    return category, sub_level
+
+
 def build_dictator_prompt(
     language: str,
     project: str,
@@ -36,25 +80,13 @@ def build_dictator_prompt(
     else:
         norm_lang = language.capitalize()
 
-    raw_lvl = (level or "beginner").lower().strip()
-    category = (student_category or "").lower().strip()
-    sub_level = str(practice_level or "").strip()
-
-    if not category:
-        if "advanced" in raw_lvl or "adv" in raw_lvl:
-            category = "advanced"
-        elif "intermediate" in raw_lvl or "int" in raw_lvl:
-            category = "intermediate"
-        else:
-            category = "beginner"
-
-    if not sub_level:
-        if "l3" in raw_lvl or "level 3" in raw_lvl or "level3" in raw_lvl or "3" in raw_lvl:
-            sub_level = "3"
-        elif "l2" in raw_lvl or "level 2" in raw_lvl or "level2" in raw_lvl or "2" in raw_lvl:
-            sub_level = "2"
-        else:
-            sub_level = "1"
+    category, sub_level = normalize_category_and_level(
+        student_category=student_category,
+        practice_level=practice_level,
+        level=level,
+        iteration=iteration,
+        allow_iteration_rotation=False,
+    )
 
     target_file = active_file_name or ("main.py" if norm_lang == "Python" else ("Main.java" if norm_lang == "Java" else ("main.c" if norm_lang == "C" else ("main.cpp" if norm_lang == "C++" else ("main.js" if norm_lang == "JavaScript" else "main.ts")))))
 
@@ -207,24 +239,14 @@ def build_fallback_dictator_plan(
 
     proj = project.strip() or "Program"
 
-    # Parse category and sublevel
-    cat = (student_category or "").lower().strip()
-    raw_lvl = (level or "beginner").lower().strip()
-    if not cat:
-        if "adv" in raw_lvl: cat = "advanced"
-        elif "int" in raw_lvl: cat = "intermediate"
-        else: cat = "beginner"
-
-    explicit_practice_level = str(practice_level or "").strip()
-    if explicit_practice_level and explicit_practice_level != "undefined":
-        sub_lvl = explicit_practice_level
-    else:
-        if "3" in raw_lvl or "l3" in raw_lvl: sub_lvl = "3"
-        elif "2" in raw_lvl or "l2" in raw_lvl: sub_lvl = "2"
-        else: sub_lvl = "1"
-        if iteration > 1:
-            base_num = int(sub_lvl) if sub_lvl.isdigit() else 1
-            sub_lvl = str(((base_num - 1 + (iteration - 1)) % 3) + 1)
+    # Parse and normalize category and sublevel safely (never silently fall into Level 3)
+    cat, sub_lvl = normalize_category_and_level(
+        student_category=student_category,
+        practice_level=practice_level,
+        level=level,
+        iteration=iteration,
+        allow_iteration_rotation=True,
+    )
 
     program_id = f"{norm.upper()}_{proj.upper().replace(' ', '_')}_{cat.upper()}_{sub_lvl}"
 
@@ -266,7 +288,10 @@ def build_fallback_dictator_plan(
             "language": lang_name,
             "project": proj,
             "studentCategory": cat.upper(),
+            "learningGroup": cat.upper(),
             "practiceLevel": f"LEVEL {sub_lvl}",
+            "practiceLevelNumber": sub_lvl,
+            "modeKey": f"{cat}_l{sub_lvl}",
             "primaryFile": target_file,
             "files": file_list,
             "requirements": reqs,

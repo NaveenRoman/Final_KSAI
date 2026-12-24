@@ -64,6 +64,7 @@ export default function MonacoEditorPanel() {
 
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
   const latestSessionIdRef = useRef(dictatorSessionId);
+  const dictatorActiveRef = useRef(dictatorActive);
   const currentUnitRef = useRef(dictatorCurrentUnit);
   const unitsRef = useRef(dictatorUnits);
   const lastSpokenHashRef = useRef<string>("");
@@ -91,7 +92,19 @@ export default function MonacoEditorPanel() {
   useEffect(() => {
     latestSessionIdRef.current = dictatorSessionId;
     lastSpokenHashRef.current = "";
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
   }, [dictatorSessionId]);
+
+  useEffect(() => {
+    dictatorActiveRef.current = dictatorActive;
+    if (!dictatorActive && debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+  }, [dictatorActive]);
 
   useEffect(() => {
     currentUnitRef.current = dictatorCurrentUnit;
@@ -178,7 +191,15 @@ export default function MonacoEditorPanel() {
               clearTimeout(debounceTimerRef.current);
             }
 
+            const scheduledSessionId = latestSessionIdRef.current;
             debounceTimerRef.current = setTimeout(() => {
+              if (
+                scheduledSessionId !== latestSessionIdRef.current ||
+                !dictatorActiveRef.current ||
+                unitsRef.current.length === 0
+              ) {
+                return;
+              }
               const currentLang = activeTab?.language || language?.id || "java";
               const currentUnits = unitsRef.current;
               const activeUnitIdx = currentUnitRef.current;

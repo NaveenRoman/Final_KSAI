@@ -2365,39 +2365,160 @@ def synthesize_java_dynamic_program(project: str, category: str, sub_lvl: str) -
 # MAIN JAVA DISPATCHER
 # =========================================================================
 
-def get_java_dictator_program(project: str, category: str, sub_lvl: str) -> Dict[str, Any]:
-    task = normalize_java_topic(project)
-    cat = (category or "beginner").lower()
-    sub = str(sub_lvl or "1")
+SPECIALIZED_JAVA_TOPICS = {
+    "stack": get_java_stack,
+    "array": get_java_array,
+    "loop": get_java_loop,
+    "linked_list": get_java_linked_list,
+    "oop": get_java_oop,
+    "file_handling": get_java_file_handling,
+    "multithreading": get_java_multithreading,
+    "exception_handling": get_java_exception_handling,
+}
 
-    dispatch_map = {
-        "stack": get_java_stack,
-        "array": get_java_array,
-        "loop": get_java_loop,
-        "linked_list": get_java_linked_list,
-        "oop": get_java_oop,
-        "file_handling": get_java_file_handling,
-        "multithreading": get_java_multithreading,
-        "exception_handling": get_java_exception_handling,
-    }
 
-    if task in dispatch_map:
-        title, reqs, code = dispatch_map[task](cat, sub)
-    else:
-        title, reqs, code = synthesize_java_dynamic_program(project, cat, sub)
+def is_specialized_java_topic(project: str) -> bool:
+    return normalize_java_topic(project) in SPECIALIZED_JAVA_TOPICS
 
-    # Build plan dictionary
-    return {
-        "lang_name": "Java",
-        "requirements": reqs,
-        "steps": [{
-            "token": reqs[0] if reqs else "public class Main",
-            "insert": code,
+
+def _normalize_java_category(category: str) -> str:
+    raw = str(category or "").lower().strip()
+    if "adv" in raw:
+        return "advanced"
+    if "int" in raw:
+        return "intermediate"
+    return "beginner"
+
+
+def _normalize_java_sub_level(sub_lvl: str) -> str:
+    raw = str(sub_lvl or "").lower().strip()
+    m = re.search(r"(?:^|[\s_-])(?:level\s*|l)?([123])(?:$|[\s_-])", raw)
+    return m.group(1) if m else "1"
+
+
+def _pick_java_expected_token(chunk: str) -> str:
+    for line in chunk.splitlines():
+        t = line.strip()
+        if t and not t.startswith("//") and not t.startswith("/*") and not t.startswith("*"):
+            if t not in ("{", "}", "};"):
+                return t[:80]
+    for line in chunk.splitlines():
+        if line.strip():
+            return line.strip()[:80]
+    return "public class Main"
+
+
+def _split_java_code_into_steps(
+    code: str,
+    project: str,
+    title: str,
+    reqs: List[str],
+    cat: str,
+    sub: str,
+) -> List[Dict[str, Any]]:
+    normalized = (code or "").replace("\r\n", "\n").replace("\r", "\n").rstrip() + "\n"
+    lines = normalized.split("\n")
+    non_empty = [l for l in lines if l.strip()]
+    if len(non_empty) <= 1:
+        tok = _pick_java_expected_token(normalized)
+        return [{
+            "token": tok,
+            "insert": normalized,
             "title": f"Java {project} - {title}",
             "instruction": f"Implement {cat.capitalize()} Level {sub} {project} program.",
             "explanation": f"Teaches {title} with authentic Java architecture.",
             "why": f"Key learning objective for {project} at {cat.capitalize()} Level {sub}.",
-            "type": "structure"
-        }],
-        "files": [{"name": "Main.java", "content": code}]
+            "type": "structure",
+        }]
+
+    target_units = 4 if len(non_empty) <= 16 else 5 if len(non_empty) <= 32 else 6
+    min_lines = max(2, len(lines) // target_units)
+    chunks: List[str] = []
+    current: List[str] = []
+    brace_depth = 0
+
+    for i, line in enumerate(lines):
+        trimmed = line.strip()
+        current.append(line)
+        scrubbed = re.sub(r'"(?:\\.|[^"\\])*"', "", trimmed)
+        for ch in scrubbed:
+            if ch == "{":
+                brace_depth += 1
+            elif ch == "}":
+                brace_depth = max(0, brace_depth - 1)
+
+        is_last = i == len(lines) - 1
+        is_import_end = trimmed.startswith("import ") and i + 1 < len(lines) and lines[i + 1].strip() == ""
+        is_boundary = (
+            (brace_depth == 0 and trimmed == "}")
+            or (trimmed == "" and sum(1 for l in current if l.strip()) >= min_lines)
+            or (len(current) >= min_lines + 2 and (trimmed.endswith(";") or trimmed.endswith("}")))
+        )
+        if not is_last and (is_import_end or is_boundary) and any(l.strip() for l in current):
+            chunks.append("\n".join(current) + "\n")
+            current = []
+
+    if any(l.strip() for l in current):
+        chunks.append("\n".join(current).rstrip() + "\n")
+
+    if len(chunks) == 1 and len(non_empty) >= 2:
+        mid = max(1, len(lines) // 2)
+        chunks = ["\n".join(lines[:mid]) + "\n", "\n".join(lines[mid:]).rstrip() + "\n"]
+
+    while len(chunks) > 7:
+        tail = chunks.pop()
+        chunks[-1] = chunks[-1] + tail
+
+    steps: List[Dict[str, Any]] = []
+    for idx, chunk in enumerate(chunks):
+        token = _pick_java_expected_token(chunk)
+        step_title = reqs[idx] if idx < len(reqs) else f"Part {idx + 1}"
+        if token.startswith("import "):
+            step_title = "Imports & Setup"
+            step_type = "keyword"
+        elif "public class Main" in token:
+            step_title = "Main Entry Point"
+            step_type = "structure"
+        elif re.match(r"^(?:public\s+)?(?:abstract\s+)?(?:class|interface|record)\s+", token):
+            step_title = f"Define {token.split('{')[0].strip()}"
+            step_type = "structure"
+        elif "public static void main" in token:
+            step_title = "Main Method Execution"
+            step_type = "method"
+        elif idx == len(chunks) - 1:
+            step_title = "Driver & Output Verification"
+            step_type = "statement"
+        else:
+            step_type = "statement"
+
+        steps.append({
+            "token": token,
+            "insert": chunk,
+            "title": f"{step_title} ({cat.capitalize()} L{sub})",
+            "instruction": f"Step {idx + 1}: Add code for {step_title}, starting with `{token}`.",
+            "explanation": f"Part {idx + 1} of {len(chunks)} for {title} ({cat.capitalize()} Level {sub}).",
+            "why": f"Core requirement for {project} at {cat.capitalize()} Level {sub}.",
+            "type": step_type,
+        })
+
+    return steps
+
+
+def get_java_dictator_program(project: str, category: str, sub_lvl: str) -> Dict[str, Any]:
+    task = normalize_java_topic(project)
+    cat = _normalize_java_category(category)
+    sub = _normalize_java_sub_level(sub_lvl)
+
+    if task in SPECIALIZED_JAVA_TOPICS:
+        title, reqs, code = SPECIALIZED_JAVA_TOPICS[task](cat, sub)
+    else:
+        title, reqs, code = synthesize_java_dynamic_program(project, cat, sub)
+
+    steps = _split_java_code_into_steps(code, project, title, reqs, cat, sub)
+
+    return {
+        "lang_name": "Java",
+        "requirements": reqs,
+        "steps": steps,
+        "files": [{"name": "Main.java", "content": code}],
     }

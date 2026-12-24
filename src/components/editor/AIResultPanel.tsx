@@ -28,14 +28,19 @@ import { useChallenge } from "./challenge/ChallengeContext";
 
 import {
     fetchDictatorPlan,
-    type DictatorStep,
 } from "./dictator/DictatorPlanner";
 import {
-    generateTeachingUnits,
     convertStepsToTeachingUnits,
     synthesizeUniversalProgram,
     type DictatorTeachingUnit,
 } from "./dictator/DictatorTokenizer";
+import {
+    DICTATOR_CATEGORIES,
+    DICTATOR_PRACTICE_LEVELS,
+    getDictatorModeSpec,
+    type DictatorCategory,
+    type DictatorPracticeLevel,
+} from "@/lib/ai/dictator-modes";
 import {
     validateStudentCode,
     validateCompleteProgram,
@@ -71,6 +76,12 @@ export default function AIResultPanel() {
         dictatorRequirements,
         dictatorCompleted,
         dictatorFeedback,
+        dictatorCategory,
+        dictatorPracticeLevel,
+        dictatorActiveModeKey,
+        dictatorProgramId,
+        dictatorProvider,
+        dictatorError,
 
         // Progressive word-by-word state
         dictatorUnits,
@@ -91,6 +102,12 @@ export default function AIResultPanel() {
         setDictatorRequirements,
         setDictatorCompleted,
         setDictatorFeedback,
+        setDictatorCategory,
+        setDictatorPracticeLevel,
+        setDictatorActiveModeKey,
+        setDictatorProgramId,
+        setDictatorProvider,
+        setDictatorError,
         setDictatorUnits,
         setDictatorCurrentUnit,
         setDictatorValidationStatus,
@@ -108,9 +125,7 @@ export default function AIResultPanel() {
     const { activeTab, updateTabContent, tabs, openTab, setActiveTab } = useTabs();
 
     const [dictatorInput, setDictatorInput] = useState("");
-    const [dictatorLevel, setDictatorLevel] = useState("beginner");
-    const [dictatorCategory, setDictatorCategory] = useState<"beginner" | "intermediate" | "advanced">("beginner");
-    const [dictatorPracticeLevel, setDictatorPracticeLevel] = useState<"1" | "2" | "3">("1");
+    const dictatorAbortRef = useRef<AbortController | null>(null);
 
     // =========================
     // Auto Code State (Decoupled from Dictator)
@@ -130,12 +145,25 @@ export default function AIResultPanel() {
 
     const latestDictatorSessionRef = useRef<number>(0);
 
+    useEffect(() => {
+        return () => {
+            if (dictatorAbortRef.current) {
+                dictatorAbortRef.current.abort();
+                dictatorAbortRef.current = null;
+            }
+        };
+    }, []);
+
     // =========================================================
     // LANGUAGE SWITCH HANDLING DURING DICTATOR
     // =========================================================
     const prevLangIdRef = useRef(language.id);
     useEffect(() => {
         if (prevLangIdRef.current && prevLangIdRef.current !== language.id) {
+            if (dictatorAbortRef.current) {
+                dictatorAbortRef.current.abort();
+                dictatorAbortRef.current = null;
+            }
             // Safely reset active Dictator session & cancel speech
             if (typeof window !== "undefined" && "speechSynthesis" in window) {
                 window.speechSynthesis.cancel();
@@ -253,21 +281,54 @@ export default function AIResultPanel() {
     async function startDictatorSession(
         project: string,
         levelOverride?: string,
-        categoryOverride?: "beginner" | "intermediate" | "advanced",
-        practiceLevelOverride?: "1" | "2" | "3"
+        categoryOverride?: DictatorCategory,
+        practiceLevelOverride?: DictatorPracticeLevel
     ) {
         if (!project || !project.trim()) return;
 
-        const currentLang = (isChallengeMode && activeChallenge) ? activeChallenge.course : (language?.id || activeTab?.language || "python");
-        const cat = categoryOverride || dictatorCategory;
-        const pLevel = practiceLevelOverride || dictatorPracticeLevel;
-        const targetLevel = levelOverride || `${cat}_l${pLevel}`;
-        
-        // Track repetition / iteration attempts
-        const attemptKey = `${currentLang}_${project.toLowerCase().trim()}_${cat}_${pLevel}`;
+        const currentLang = (isChallengeMode && activeChallenge) ? activeChallenge.course : (language?.id || activeTab?.language || "java");
+        const cat: DictatorCategory = categoryOverride || dictatorCategory;
+        const pLevel: DictatorPracticeLevel = practiceLevelOverride || dictatorPracticeLevel;
+        const modeSpec = getDictatorModeSpec(cat, pLevel);
+        const targetLevel = levelOverride || modeSpec.modeKey;
+
+        // Abort any in-flight Dictator request from a previous selection
+        if (dictatorAbortRef.current) {
+            dictatorAbortRef.current.abort();
+        }
+        const abortController = new AbortController();
+        dictatorAbortRef.current = abortController;
+
+        // Keep single source of truth immediately aligned with requested selection
+        setDictatorCategory(cat);
+        setDictatorPracticeLevel(pLevel);
+
+        // Immediately clear stale state from any previous combination before fetching
+        setDictatorActive(false);
+        setDictatorPlan([]);
+        setDictatorRequirements([]);
+        setDictatorUnits([]);
+        setDictatorCurrentUnit(0);
+        setDictatorStep(0);
+        setDictatorTotalSteps(0);
+        setDictatorCompleted(false);
+        setDictatorValidationStatus("typing");
+        setDictatorTypedToken("");
+        setDictatorExpectedToken("");
+        setDictatorErrorExplanation("");
+        setDictatorFeedback("");
+        setCurrentDictatorMessage(null);
+        setDictatorActiveModeKey("");
+        setDictatorProgramId("");
+        setDictatorProvider("");
+        setDictatorError("");
+
+        // Track repetition / iteration attempts per exact 9-mode key
+        const attemptKey = `${currentLang}_${project.toLowerCase().trim()}_${modeSpec.modeKey}`;
         const currentAttempt = (dictatorAttempts[attemptKey] || 0) + 1;
         setDictatorAttempts((prev) => ({ ...prev, [attemptKey]: currentAttempt }));
 
+        setMode("dictator");
         setLoading(true);
         setResult("");
 
@@ -325,7 +386,7 @@ export default function AIResultPanel() {
                 chapterOrder: activeChallenge.chapterOrder,
             } : undefined;
 
-            // Fetch plan (from AI or verified local synthesizer) with full active file & multi-file context
+            // Fetch plan from authoritative backend (Django catalog/Gemini or direct Gemini API)
             const planRes = await fetchDictatorPlan(
                 project,
                 currentLang,
@@ -333,35 +394,39 @@ export default function AIResultPanel() {
                 String(currentSession),
                 activeTab?.name || language.defaultFile,
                 activeTab?.path || language.defaultFile,
-                activeTab?.content || "",
+                "",
                 tabs.map((t) => ({ name: t.name, path: t.path, language: t.language })),
                 cat,
                 pLevel,
                 currentAttempt,
-                challengeMetadata
+                challengeMetadata,
+                abortController.signal
             );
 
             // Discard stale response if a newer session was started during fetch
-            if (latestDictatorSessionRef.current !== currentSession) {
+            if (latestDictatorSessionRef.current !== currentSession || abortController.signal.aborted) {
                 return;
             }
 
-            let units: DictatorTeachingUnit[] = [];
-
-            if (planRes && planRes.steps && planRes.steps.length > 0) {
-                units = convertStepsToTeachingUnits(planRes.steps, targetLevel, currentLang);
-                setDictatorPlan(planRes.steps);
-                setDictatorRequirements(planRes.requirements || []);
-            } else {
-                units = generateTeachingUnits(project, currentLang, targetLevel);
-            }
+            const units: DictatorTeachingUnit[] = convertStepsToTeachingUnits(
+                planRes.steps,
+                planRes.modeKey,
+                currentLang
+            );
 
             if (!units || units.length === 0) {
-                setMode("dictator");
                 setDictatorActive(false);
-                setResult(`What program would you like to build in ${language.name}?`);
+                setDictatorError(
+                    `No teaching units were generated for ${modeSpec.categoryLabel} ${modeSpec.levelLabel}. Please retry.`
+                );
                 return;
             }
+
+            setDictatorPlan(planRes.steps);
+            setDictatorRequirements(planRes.requirements || []);
+            setDictatorActiveModeKey(planRes.modeKey);
+            setDictatorProgramId(planRes.programId);
+            setDictatorProvider(planRes.provider || "");
 
             // Handle multi-file projects if returned
             if (planRes && Array.isArray(planRes.files) && planRes.files.length > 0) {
@@ -406,11 +471,17 @@ export default function AIResultPanel() {
             setCurrentDictatorMessage(initialMsg);
             setMode("dictator");
 
-            // Reset tab content for new program
+            // Reset tab content and editor buffer cleanly for the new combination
             if (targetTabId) {
                 updateTabContent(targetTabId, "");
+                if (editor && activeTab?.id === targetTabId) {
+                    editor.setValue("");
+                }
             } else if (activeTab) {
                 updateTabContent(activeTab.id, "");
+                if (editor) {
+                    editor.setValue("");
+                }
             }
 
             // Speak first step safely ensuring previous speech is cancelled and session is still current
@@ -429,11 +500,22 @@ export default function AIResultPanel() {
                 window.speechSynthesis.speak(speech);
             }
         } catch (err: unknown) {
+            if (
+                (err instanceof DOMException && err.name === "AbortError") ||
+                abortController.signal.aborted ||
+                latestDictatorSessionRef.current !== currentSession
+            ) {
+                return;
+            }
             console.error("Dictator startup error:", err);
             const errMsg = err instanceof Error ? err.message : String(err || "");
-            setResult(errMsg || "Failed to start Dictator session.");
+            setDictatorActive(false);
+            setDictatorError(errMsg || "Failed to start Dictator session.");
+            setResult("");
         } finally {
-            setLoading(false);
+            if (latestDictatorSessionRef.current === currentSession) {
+                setLoading(false);
+            }
         }
     }
 
@@ -625,6 +707,13 @@ export default function AIResultPanel() {
     }
 
     function resetDictator() {
+        if (dictatorAbortRef.current) {
+            dictatorAbortRef.current.abort();
+            dictatorAbortRef.current = null;
+        }
+        if (typeof window !== "undefined" && "speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+        }
         resetDictatorSession();
         setDictatorInput("");
     }
@@ -838,9 +927,10 @@ export default function AIResultPanel() {
     }
 
     const totalUnitsCount = dictatorUnits?.length || dictatorTotalSteps || 1;
-    const currentUnitDisplayIndex = dictatorCurrentUnit + 1;
+    const currentUnitDisplayIndex = Math.min(dictatorCurrentUnit + 1, totalUnitsCount);
+    const completedUnitsCount = dictatorCompleted ? totalUnitsCount : Math.min(dictatorCurrentUnit, totalUnitsCount);
     const progressPercent = Math.min(
-        (currentUnitDisplayIndex / totalUnitsCount) * 100,
+        Math.round((completedUnitsCount / totalUnitsCount) * 100),
         100
     );
 
@@ -1415,7 +1505,7 @@ export default function AIResultPanel() {
                                 Student Category
                             </label>
                             <div className="grid grid-cols-3 gap-2 mb-4">
-                                {(["beginner", "intermediate", "advanced"] as const).map((cat) => (
+                                {DICTATOR_CATEGORIES.map((cat) => (
                                     <button
                                         key={cat}
                                         type="button"
@@ -1424,10 +1514,7 @@ export default function AIResultPanel() {
                                                 window.speechSynthesis.cancel();
                                             }
                                             setDictatorCategory(cat);
-                                            setDictatorLevel(`${cat}_l${dictatorPracticeLevel}`);
-                                            if (dictatorActive && dictatorProject) {
-                                                startDictatorSession(dictatorProject, `${cat}_l${dictatorPracticeLevel}`, cat, dictatorPracticeLevel);
-                                            }
+                                            setDictatorError("");
                                         }}
                                         className={`py-2 px-3 rounded-xl text-xs font-bold capitalize transition border ${
                                             dictatorCategory === cat
@@ -1451,38 +1538,52 @@ export default function AIResultPanel() {
                                 Practice Level
                             </label>
                             <div className="grid grid-cols-3 gap-2 mb-6">
-                                {[
-                                    { id: "1", label: "Level 1", desc: "Foundations" },
-                                    { id: "2", label: "Level 2", desc: "Logic Shift" },
-                                    { id: "3", label: "Level 3", desc: "Challenge" },
-                                ].map((lvl) => (
-                                    <button
-                                        key={lvl.id}
-                                        type="button"
-                                        onClick={() => {
-                                            if (typeof window !== "undefined" && "speechSynthesis" in window) {
-                                                window.speechSynthesis.cancel();
-                                            }
-                                            const pId = lvl.id as "1" | "2" | "3";
-                                            setDictatorPracticeLevel(pId);
-                                            setDictatorLevel(`${dictatorCategory}_l${pId}`);
-                                            if (dictatorActive && dictatorProject) {
-                                                startDictatorSession(dictatorProject, `${dictatorCategory}_l${pId}`, dictatorCategory, pId);
-                                            }
-                                        }}
-                                        className={`py-2 px-2 rounded-xl text-center transition border ${
-                                            dictatorPracticeLevel === lvl.id
-                                                ? "bg-pink-600 border-pink-500 text-white shadow-sm"
-                                                : darkMode
-                                                ? "bg-[#11131B] border-white/10 text-slate-400 hover:text-white"
-                                                : "bg-gray-100 border-gray-200 text-gray-700 hover:bg-gray-200"
-                                        }`}
-                                    >
-                                        <div className="text-xs font-bold">{lvl.label}</div>
-                                        <div className="text-[10px] opacity-80">{lvl.desc}</div>
-                                    </button>
-                                ))}
+                                {DICTATOR_PRACTICE_LEVELS.map((pId) => {
+                                    const spec = getDictatorModeSpec(dictatorCategory, pId);
+                                    return (
+                                        <button
+                                            key={pId}
+                                            type="button"
+                                            onClick={() => {
+                                                if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                                                    window.speechSynthesis.cancel();
+                                                }
+                                                setDictatorPracticeLevel(pId);
+                                                setDictatorError("");
+                                            }}
+                                            className={`py-2 px-2 rounded-xl text-center transition border ${
+                                                dictatorPracticeLevel === pId
+                                                    ? "bg-pink-600 border-pink-500 text-white shadow-sm"
+                                                    : darkMode
+                                                    ? "bg-[#11131B] border-white/10 text-slate-400 hover:text-white"
+                                                    : "bg-gray-100 border-gray-200 text-gray-700 hover:bg-gray-200"
+                                            }`}
+                                        >
+                                            <div className="text-xs font-bold">{spec.levelLabel}</div>
+                                            <div className="text-[10px] opacity-80">{spec.shortDesc}</div>
+                                        </button>
+                                    );
+                                })}
                             </div>
+
+                            {dictatorError && (
+                                <div className="rounded-xl border p-3.5 mb-4 bg-red-500/10 border-red-500/30 text-red-300 text-xs flex items-start gap-2">
+                                    <AlertCircle size={16} className="text-red-400 mt-0.5 flex-shrink-0" />
+                                    <div className="min-w-0">
+                                        <p className="font-semibold text-red-200">Unable to load selected mode</p>
+                                        <p className="mt-0.5 leading-relaxed">{dictatorError}</p>
+                                    </div>
+                                </div>
+                            )}
+
+                            <p className={`text-[11px] mb-3 ${darkMode ? "text-slate-400" : "text-gray-600"}`}>
+                                Selected mode:{" "}
+                                <span className="font-bold text-purple-400 capitalize">{dictatorCategory}</span>
+                                {" — "}
+                                <span className="font-bold text-pink-400">Level {dictatorPracticeLevel}</span>
+                                {" "}
+                                ({getDictatorModeSpec(dictatorCategory, dictatorPracticeLevel).shortDesc})
+                            </p>
 
                             {/* Start Button */}
                             <button
@@ -1535,6 +1636,11 @@ export default function AIResultPanel() {
                                             <span className="ml-1 px-2 py-0.5 rounded text-[10px] font-bold bg-pink-500/20 text-pink-300 border border-pink-500/30">
                                                 Level {dictatorPracticeLevel}
                                             </span>
+                                            {dictatorActiveModeKey && (
+                                                <span className="ml-1 px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/5 text-slate-400 border border-white/10" title={dictatorProgramId || dictatorActiveModeKey}>
+                                                    {dictatorProvider === "gemini_direct" || dictatorProvider === "gemini" ? "AI" : dictatorProvider === "java_catalog" ? "Catalog" : dictatorProvider || "Synced"}
+                                                </span>
+                                            )}
                                         </p>
                                     </div>
                                 </div>
@@ -1553,7 +1659,7 @@ export default function AIResultPanel() {
                                 darkMode ? "bg-[#11131B] border-white/10" : "bg-white border-gray-200"
                             }`}>
                                 <div className="flex items-center gap-1">
-                                    {(["beginner", "intermediate", "advanced"] as const).map((cat) => (
+                                    {DICTATOR_CATEGORIES.map((cat) => (
                                         <button
                                             key={cat}
                                             type="button"
@@ -1561,8 +1667,10 @@ export default function AIResultPanel() {
                                                 if (typeof window !== "undefined" && "speechSynthesis" in window) {
                                                     window.speechSynthesis.cancel();
                                                 }
+                                                if (cat === dictatorCategory && dictatorActiveModeKey === `${cat}_l${dictatorPracticeLevel}`) {
+                                                    return;
+                                                }
                                                 setDictatorCategory(cat);
-                                                setDictatorLevel(`${cat}_l${dictatorPracticeLevel}`);
                                                 startDictatorSession(dictatorProject, `${cat}_l${dictatorPracticeLevel}`, cat, dictatorPracticeLevel);
                                             }}
                                             className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition ${
@@ -1576,7 +1684,7 @@ export default function AIResultPanel() {
                                     ))}
                                 </div>
                                 <div className="flex items-center gap-1">
-                                    {(["1", "2", "3"] as const).map((lvl) => (
+                                    {DICTATOR_PRACTICE_LEVELS.map((lvl) => (
                                         <button
                                             key={lvl}
                                             type="button"
@@ -1584,8 +1692,10 @@ export default function AIResultPanel() {
                                                 if (typeof window !== "undefined" && "speechSynthesis" in window) {
                                                     window.speechSynthesis.cancel();
                                                 }
+                                                if (lvl === dictatorPracticeLevel && dictatorActiveModeKey === `${dictatorCategory}_l${lvl}`) {
+                                                    return;
+                                                }
                                                 setDictatorPracticeLevel(lvl);
-                                                setDictatorLevel(`${dictatorCategory}_l${lvl}`);
                                                 startDictatorSession(dictatorProject, `${dictatorCategory}_l${lvl}`, dictatorCategory, lvl);
                                             }}
                                             className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
@@ -1608,7 +1718,7 @@ export default function AIResultPanel() {
                                             darkMode ? "text-slate-300" : "text-gray-700"
                                         }`}
                                     >
-                                        Teaching Unit {currentUnitDisplayIndex} of {totalUnitsCount}
+                                        Teaching Unit {currentUnitDisplayIndex} of {totalUnitsCount} ({progressPercent}% complete)
                                     </span>
                                     <span
                                         className={`text-xs font-semibold ${
@@ -1840,6 +1950,15 @@ export default function AIResultPanel() {
                                     >
                                         <span>Next</span>
                                         <ArrowRight size={14} />
+                                    </button>
+                                ) : !dictatorCompleted ? (
+                                    <button
+                                        type="button"
+                                        onClick={nextDictatorStep}
+                                        className="flex items-center justify-center gap-1 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:opacity-90 text-white text-xs font-semibold shadow-md transition-all"
+                                    >
+                                        <CheckCircle2 size={14} />
+                                        <span>Finish & Verify</span>
                                     </button>
                                 ) : (
                                     <button
