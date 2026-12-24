@@ -41,6 +41,7 @@ function QuizGeneratorContent() {
   const [activeTab, setActiveTab] = useState<"builder" | "history">("builder");
   const [courses, setCourses] = useState<any[]>([]);
   const [enrollments, setEnrollments] = useState<any[]>([]);
+  const [loadingInitial, setLoadingInitial] = useState(true);
   const [selectedCourse, setSelectedCourse] = useState<any | null>(null);
   const [chapters, setChapters] = useState<any[]>([]);
   const [selectedChapters, setSelectedChapters] = useState<string[]>([]);
@@ -55,22 +56,26 @@ function QuizGeneratorContent() {
   useEffect(() => {
     let active = true;
     async function loadInitial() {
-      const { status, user: authUser } = await getCachedAuthMe();
-      if (!active) return;
-      if (status === 401 || !authUser?.email) {
-        router.replace("/auth");
-        return;
+      try {
+        const { status, user: authUser } = await getCachedAuthMe();
+        if (!active) return;
+        if (status === 401 || !authUser?.email) {
+          router.replace("/auth");
+          return;
+        }
+        setSessionUser(authUser);
+        const [myCoursesData, coursesList, historyData] = await Promise.all([
+          getCachedMyCourses(authUser.email).catch(() => ({ enrollments: [] })),
+          getCachedCoursesCatalog().catch(() => []),
+          fetch("/api/practice/history").then((r) => r.json()).catch(() => ({ history: [] })),
+        ]);
+        if (!active) return;
+        setEnrollments(myCoursesData?.enrollments || []);
+        setCourses(coursesList || []);
+        setHistory(historyData?.history || []);
+      } finally {
+        if (active) setLoadingInitial(false);
       }
-      setSessionUser(authUser);
-      const [myCoursesData, coursesList, historyData] = await Promise.all([
-        getCachedMyCourses(authUser.email).catch(() => ({ enrollments: [] })),
-        getCachedCoursesCatalog().catch(() => []),
-        fetch("/api/practice/history").then((r) => r.json()).catch(() => ({ history: [] })),
-      ]);
-      if (!active) return;
-      setEnrollments(myCoursesData?.enrollments || []);
-      setCourses(coursesList || []);
-      setHistory(historyData?.history || []);
     }
     void loadInitial();
     return () => {
@@ -78,25 +83,36 @@ function QuizGeneratorContent() {
     };
   }, [router]);
 
+  const myPurchasedCourses = useMemo(() => {
+    const purchasedIds = new Set((enrollments || []).map((e) => e.courseId));
+    return courses.filter((c) => purchasedIds.has(c.id));
+  }, [courses, enrollments]);
+
   useEffect(() => {
-    if (selectedCourse) {
+    if (myPurchasedCourses.length === 0) {
+      setSelectedCourse(null);
+      setChapters([]);
+      setSelectedChapters([]);
+      return;
+    }
+    if (selectedCourse && myPurchasedCourses.some((c) => c.id === selectedCourse.id)) {
       setChapters(selectedCourse.chapters || []);
       setSelectedChapters([]);
-    } else if (courses.length > 0) {
-      const firstCourse = courses[0];
+    } else {
+      const firstCourse = myPurchasedCourses[0];
       setSelectedCourse(firstCourse);
       setChapters(firstCourse.chapters || []);
       setSelectedChapters([]);
     }
-  }, [selectedCourse, courses]);
+  }, [selectedCourse, myPurchasedCourses]);
 
-  // Handle URL query retry param
+  // Handle URL query retry param (only within enrolled courses)
   useEffect(() => {
     const courseParam = searchParams.get("courseId");
     const retryParam = searchParams.get("retryMode");
 
-    if (courseParam && courses.length > 0) {
-      const found = courses.find((c) => c.id === courseParam);
+    if (courseParam && myPurchasedCourses.length > 0) {
+      const found = myPurchasedCourses.find((c) => c.id === courseParam);
       if (found) {
         setSelectedCourse(found);
         if (retryParam === "wrong") {
@@ -104,13 +120,7 @@ function QuizGeneratorContent() {
         }
       }
     }
-  }, [searchParams, courses]);
-
-  const myPurchasedCourses = useMemo(() => {
-    const purchasedIds = (enrollments || []).map((e) => e.courseId);
-    const userPurchased = courses.filter((c) => purchasedIds.includes(c.id));
-    return userPurchased.length > 0 ? userPurchased : courses;
-  }, [courses, enrollments]);
+  }, [searchParams, myPurchasedCourses]);
 
   const toggleChapter = (chapterId: string) => {
     setSelectedChapters((prev) => (prev.includes(chapterId) ? prev.filter((id) => id !== chapterId) : [...prev, chapterId]));
@@ -224,6 +234,45 @@ function QuizGeneratorContent() {
                     .catch(() => notify('Unable to delete history item.', 'error'));
                 }}
               />
+            </div>
+          ) : loadingInitial ? (
+            <div className="flex-1 flex items-center justify-center">
+              <div className="text-xs font-semibold text-[var(--text-muted)] flex items-center gap-2">
+                <RefreshCw size={15} className="animate-spin text-[var(--brand-cyan)]" aria-hidden="true" />
+                Loading your enrolled courses...
+              </div>
+            </div>
+          ) : myPurchasedCourses.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center p-4">
+              <div className="w-full max-w-lg rounded-3xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-8 text-center space-y-4 shadow-lg">
+                <div className="w-14 h-14 rounded-2xl bg-[var(--brand-blue)]/15 border border-[var(--brand-blue)]/30 text-[var(--brand-cyan)] flex items-center justify-center mx-auto">
+                  <BookOpen size={26} aria-hidden="true" />
+                </div>
+                <div className="space-y-1.5">
+                  <h2 className="text-lg font-bold text-[var(--text-primary)]">
+                    No Enrolled Courses Yet
+                  </h2>
+                  <p className="text-sm text-[var(--text-muted)] leading-relaxed max-w-md mx-auto">
+                    Enroll in a course from the catalog to unlock chapter-specific AI practice quizzes tailored to your curriculum.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => router.push("/courses/catalog")}
+                    className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-[var(--brand-blue)] to-[var(--brand-cyan)] hover:opacity-90 text-white text-xs sm:text-sm font-bold transition cursor-pointer"
+                  >
+                    Explore Course Catalog
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => router.push("/dashboard")}
+                    className="px-5 py-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-secondary)] hover:bg-[var(--bg-elevated)] text-[var(--text-secondary)] text-xs sm:text-sm font-semibold transition cursor-pointer"
+                  >
+                    Back to Dashboard
+                  </button>
+                </div>
+              </div>
             </div>
           ) : !quiz ? (
             <div className="flex-1 flex flex-col gap-3.5 min-h-0 overflow-hidden">

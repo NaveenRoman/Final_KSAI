@@ -81,16 +81,16 @@ export default function EditorNavbar() {
             className="rounded-xl object-contain shrink-0 sm:w-11 sm:h-11"
           />
 
-          <div className="min-w-0">
-            <h1 className="text-xs sm:text-base font-bold truncate max-w-[90px] xs:max-w-[130px] sm:max-w-none">
-              Codexa AI
+          <div className="min-w-0 hidden lg:block">
+            <h1 className="text-base font-bold truncate">
+              KnowledgeStream AI
             </h1>
             <p
-              className={`text-[10px] sm:text-xs hidden sm:block ${
+              className={`text-xs ${
                 darkMode ? "text-slate-400" : "text-gray-500"
               }`}
             >
-              Cursor IDE Workspace
+              AI Coding Workspace
             </p>
           </div>
 

@@ -153,11 +153,11 @@ function CertificatesContent() {
     <div className="space-y-4 sm:space-y-5">
       {/* Header (desktop only, mobile has sticky modal top bar) */}
       {!isMobile && (
-        <div className="space-y-0.5 border-b border-slate-100 pb-3">
-          <h3 className="text-xs font-black uppercase tracking-wider text-slate-900 flex items-center gap-1.5">
-            <Award size={16} className="text-indigo-600" /> CERTIFICATE PREVIEW
+        <div className="space-y-0.5 border-b border-[var(--border-subtle)] pb-3">
+          <h3 className="text-xs font-black uppercase tracking-wider text-[var(--text-primary)] flex items-center gap-1.5">
+            <Award size={16} className="text-[var(--brand-cyan)]" aria-hidden="true" /> CERTIFICATE PREVIEW
           </h3>
-          <p className="text-[11px] text-slate-600 font-semibold">High-fidelity verified ledger credential render</p>
+          <p className="text-[11px] text-[var(--text-secondary)] font-medium">High-fidelity verified ledger credential render</p>
         </div>
       )}
 
@@ -421,80 +421,75 @@ function CertificatesContent() {
           </div>
 
           {/* PROGRESS TRACKER MILESTONE BANNER */}
-          <div className="rounded-2xl bg-[var(--bg-secondary)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col md:flex-row items-center justify-between gap-4 shadow-sm">
-            <div className="flex items-center gap-3.5">
-              <div className="w-10 h-10 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center font-black shrink-0">
-                <Sparkles size={20} />
+          <div className="rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center justify-between gap-4 shadow-sm">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="w-10 h-10 rounded-xl bg-[var(--brand-blue)]/15 border border-[var(--brand-blue)]/30 text-[var(--brand-cyan)] flex items-center justify-center shrink-0">
+                <Sparkles size={20} aria-hidden="true" />
               </div>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-white bg-indigo-600 px-2.5 py-0.5 rounded-full shadow-2xs">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-white bg-blue-600 px-2.5 py-0.5 rounded-full shrink-0">
                     KEEP GOING!
                   </span>
-                  <span className="text-xs font-black text-slate-900 truncate max-w-[240px]">
+                  <span className="text-xs font-bold text-[var(--text-primary)] truncate max-w-[260px]">
                     {sampleTrackCourse.courseTitle}
                   </span>
                 </div>
-                <p className="text-[11px] font-bold text-slate-500 mt-0.5">Stage: Enrolled</p>
+                <p className="text-[11px] font-medium text-[var(--text-secondary)] mt-0.5">Stage: Enrolled</p>
               </div>
             </div>
 
-            {/* Timeline Steps - 100% Black Bold High Visibility Labels */}
-            <div className="flex items-center gap-2 sm:gap-4 overflow-x-auto w-full md:w-auto justify-between md:justify-end text-[9px] font-black uppercase tracking-wider py-1">
-              <div className="flex flex-col items-center gap-1 min-w-[65px] text-indigo-600">
-                <div className="w-5 h-5 rounded-full bg-indigo-600 text-white flex items-center justify-center text-[10px] font-black shadow-xs">
+            {/* Timeline Steps — wrap cleanly so zero steps clip on left/right */}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-2.5 w-full xl:w-auto justify-start xl:justify-end text-[10px] font-bold uppercase tracking-wider py-1">
+              <div className="flex flex-col items-center gap-1 min-w-[58px]">
+                <div className="w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center text-[10px] font-bold">
                   ✓
                 </div>
-                <span className="font-black text-indigo-700">ENROLLED</span>
-                <span className="text-[8px] text-slate-500 lowercase font-bold">Aug 24</span>
+                <span className="text-[var(--brand-cyan)]">Enrolled</span>
+                <span className="text-[9px] text-[var(--text-muted)] lowercase font-medium">Current</span>
               </div>
-              <div className="h-0.5 w-6 bg-slate-200 shrink-0" />
 
-              <div className="flex flex-col items-center gap-1 min-w-[65px]">
-                <div className="w-4 h-4 rounded-full bg-slate-100 border-2 border-slate-300 text-slate-700 flex items-center justify-center text-[9px] font-black">
+              <div className="flex flex-col items-center gap-1 min-w-[68px]">
+                <div className="w-5 h-5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center text-[10px] font-bold">
                   2
                 </div>
-                <span className="text-slate-800 font-black">IN PROGRESS</span>
+                <span className="text-[var(--text-secondary)] text-center leading-tight">In Progress</span>
               </div>
-              <div className="h-0.5 w-6 bg-slate-200 shrink-0" />
 
-              <div className="flex flex-col items-center gap-1 min-w-[65px]">
-                <div className="w-4 h-4 rounded-full bg-slate-100 border-2 border-slate-300 text-slate-700 flex items-center justify-center text-[9px] font-black">
+              <div className="flex flex-col items-center gap-1 min-w-[58px]">
+                <div className="w-5 h-5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center text-[10px] font-bold">
                   3
                 </div>
-                <span className="text-slate-800 font-black">HALFWAY</span>
+                <span className="text-[var(--text-secondary)]">Halfway</span>
               </div>
-              <div className="h-0.5 w-6 bg-slate-200 shrink-0" />
 
-              <div className="flex flex-col items-center gap-1 min-w-[65px]">
-                <div className="w-4 h-4 rounded-full bg-slate-100 border-2 border-slate-300 text-slate-700 flex items-center justify-center text-[9px] font-black">
+              <div className="flex flex-col items-center gap-1 min-w-[68px]">
+                <div className="w-5 h-5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center text-[10px] font-bold">
                   4
                 </div>
-                <span className="text-slate-800 font-black">ALMOST THERE</span>
+                <span className="text-[var(--text-secondary)] text-center leading-tight">Almost There</span>
               </div>
-              <div className="h-0.5 w-6 bg-slate-200 shrink-0" />
 
-              <div className="flex flex-col items-center gap-1 min-w-[65px]">
-                <div className="w-4 h-4 rounded-full bg-slate-100 border-2 border-slate-300 text-slate-700 flex items-center justify-center text-[9px] font-black">
+              <div className="flex flex-col items-center gap-1 min-w-[64px]">
+                <div className="w-5 h-5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center text-[10px] font-bold">
                   5
                 </div>
-                <span className="text-slate-800 font-black">COMPLETED</span>
+                <span className="text-[var(--text-secondary)]">Completed</span>
               </div>
-              <div className="h-0.5 w-6 bg-slate-200 shrink-0" />
 
-              <div className="flex flex-col items-center gap-1 min-w-[75px]">
-                <div className="w-4 h-4 rounded-full bg-slate-100 border-2 border-slate-300 text-slate-700 flex items-center justify-center text-[9px] font-black">
+              <div className="flex flex-col items-center gap-1 min-w-[54px]">
+                <div className="w-5 h-5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--text-secondary)] flex items-center justify-center text-[10px] font-bold">
                   6
                 </div>
-                <span className="text-slate-800 font-black">CERTIFICATE EARNED</span>
+                <span className="text-[var(--text-secondary)] text-center leading-tight">Earned</span>
               </div>
             </div>
           </div>
 
           {/* FILTER TABS & SEARCH CONTROLS BAR */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
-            {/* Tabs */}
-            <div className="flex items-center gap-1.5 overflow-x-auto pb-1.5 sm:pb-0 w-full sm:w-auto custom-scrollbar">
+          <div className="flex flex-col gap-3 pt-1 shrink-0">
+            {/* Tabs — wrap cleanly so Skill Certificates never clips */}
+            <div className="flex flex-wrap items-center gap-2 w-full">
               <button
                 onClick={() => setActiveTab("all")}
                 className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer shrink-0 min-h-[44px] sm:min-h-0 flex items-center ${
@@ -533,7 +528,7 @@ function CertificatesContent() {
             </div>
 
             {/* Right Controls */}
-            <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2 w-full">
               <div className="relative flex-1 sm:w-48">
                 <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
                 <input
@@ -578,7 +573,7 @@ function CertificatesContent() {
           </div>
 
           {/* MAIN CERTIFICATES DISPLAY AREA */}
-          <div className="flex-1 flex flex-col items-center justify-center min-h-[350px]">
+          <div className="w-full flex flex-col items-center justify-start py-4 shrink-0">
             {loading ? (
               <div className="text-xs font-mono font-bold text-[var(--text-muted)] flex items-center gap-2">
                 <Sparkles size={16} className="animate-spin text-cyan-400" /> Loading your certificates...
@@ -764,7 +759,7 @@ function CertificatesContent() {
 
 export default function CertificatesPage() {
   return (
-    <Suspense fallback={<div className="h-screen bg-[#F8FAFC] flex items-center justify-center text-xs font-mono font-bold text-slate-500">Loading Certificates...</div>}>
+    <Suspense fallback={<div className="h-screen bg-[var(--bg-primary)] flex items-center justify-center text-xs font-mono font-bold text-[var(--text-muted)]">Loading Certificates...</div>}>
       <CertificatesContent />
     </Suspense>
   );
