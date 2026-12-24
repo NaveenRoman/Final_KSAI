@@ -11,7 +11,7 @@ import {
   getCachedMyCourses,
   getSnapshotAuthMe,
 } from "@/lib/app-client-store";
-import { Sparkles, BookOpen, Star, Clock, ShieldCheck, CheckCircle, X, ArrowRight, Menu } from "lucide-react";
+import { Sparkles, BookOpen, Star, Clock, ShieldCheck, CheckCircle, X, ArrowRight, Menu, Bell } from "lucide-react";
 import { OFFICIAL_PLANS } from "@/lib/subscription-config";
 
 interface CourseCatalogItem {
@@ -507,7 +507,7 @@ export default function ExploreCoursesCatalogPage() {
                                 return next;
                               });
                             }}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold text-white transition-all shadow-md shadow-blue-500/15 flex items-center gap-1 cursor-pointer ${
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-all shadow-md shadow-blue-500/15 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                               isNotified
                                 ? "bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-95"
                                 : "bg-gradient-to-r from-blue-600 via-purple-600 to-cyan-500 hover:opacity-95"
@@ -515,13 +515,13 @@ export default function ExploreCoursesCatalogPage() {
                           >
                             {isNotified ? (
                               <>
-                                <CheckCircle size={12} />
-                                Notified
+                                <CheckCircle size={12} aria-hidden="true" className="shrink-0" />
+                                <span>Notified</span>
                               </>
                             ) : (
                               <>
-                                <Sparkles size={12} className="animate-pulse" />
-                                Pre-Register 🔔
+                                <Bell size={12} aria-hidden="true" className="shrink-0" />
+                                <span>Pre-Register</span>
                               </>
                             )}
                           </button>

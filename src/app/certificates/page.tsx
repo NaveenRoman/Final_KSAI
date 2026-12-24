@@ -611,7 +611,7 @@ function CertificatesContent() {
                   <button
                     onClick={() => {
                       notify("Viewing verified sample certificate credential preview!", "info");
-                      if (typeof window !== "undefined" && window.innerWidth < 768) {
+                      if (typeof window !== "undefined" && window.innerWidth < 1280) {
                         setMobilePreviewOpen(true);
                       }
                     }}
@@ -636,7 +636,7 @@ function CertificatesContent() {
                       key={cert.courseId}
                         onClick={() => {
                           setSelectedCert(cert);
-                          if (typeof window !== "undefined" && window.innerWidth < 768) {
+                          if (typeof window !== "undefined" && window.innerWidth < 1280) {
                             setMobilePreviewOpen(true);
                           }
                         }}
@@ -666,8 +666,8 @@ function CertificatesContent() {
                           </span>
                         </div>
 
-                        {/* Mobile Dedicated Preview Action Button (< 768px) */}
-                        <div className="md:hidden mt-3 pt-2 border-t border-[var(--border-subtle)]">
+                        {/* Mobile/Tablet Dedicated Preview Action Button (< 1280px) */}
+                        <div className="xl:hidden mt-3 pt-2 border-t border-[var(--border-subtle)]">
                           <button
                             type="button"
                             onClick={(e) => {
@@ -705,19 +705,19 @@ function CertificatesContent() {
           </div>
         </main>
 
-        {/* RIGHT SIDEBAR: CERTIFICATE PREVIEW PANEL (Desktop >= 768px) */}
-        <aside className="hidden md:flex md:w-[360px] lg:w-[420px] bg-[var(--bg-secondary)] border-l border-[var(--border-subtle)] h-full flex-col shrink-0 overflow-y-auto custom-scrollbar p-5">
+        {/* RIGHT SIDEBAR: CERTIFICATE PREVIEW PANEL (xl Desktop >= 1280px) */}
+        <aside className="hidden xl:flex xl:w-[400px] bg-[var(--bg-secondary)] border-l border-[var(--border-subtle)] h-full flex-col shrink-0 overflow-y-auto custom-scrollbar p-5">
           {renderPreviewContent(false)}
         </aside>
       </div>
 
-      {/* DEDICATED FULL-SCREEN MOBILE CERTIFICATE PREVIEW MODAL (< 768px) */}
+      {/* DEDICATED FULL-SCREEN MOBILE/TABLET CERTIFICATE PREVIEW MODAL (< 1280px) */}
       {mobilePreviewOpen && (
         <div
           role="dialog"
           aria-modal="true"
           aria-label="Certificate Preview"
-          className="md:hidden fixed inset-0 z-50 bg-[var(--bg-primary)] flex flex-col overflow-y-auto custom-scrollbar animate-in fade-in duration-200"
+          className="xl:hidden fixed inset-0 z-50 bg-[var(--bg-primary)] flex flex-col overflow-y-auto custom-scrollbar animate-in fade-in duration-200"
         >
           {/* Mobile Modal Sticky Top Bar */}
           <div className="sticky top-0 z-10 bg-[var(--bg-secondary)]/95 backdrop-blur-md border-b border-[var(--border-subtle)] px-4 py-3 flex items-center justify-between gap-3 shadow-xs">
