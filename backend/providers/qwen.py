@@ -65,23 +65,23 @@ def generate_qwen_response(
     if history:
 
         for item in history:
+            if not isinstance(item, dict):
+                continue
+            raw_role = str(item.get("role") or item.get("sender") or "").lower().strip()
+            if raw_role in ("user", "student", "human"):
+                role = "user"
+            elif raw_role in ("assistant", "model", "ai", "teacher"):
+                role = "assistant"
+            else:
+                role = None
 
-            role = item.get(
-                "role"
-            )
+            content = item.get("content") if item.get("content") is not None else item.get("text")
 
-            content = item.get(
-                "content"
-            )
-
-            if role in [
-                "user",
-                "assistant",
-            ] and content:
+            if role and content:
 
                 messages.append({
                     "role": role,
-                    "content": content,
+                    "content": str(content),
                 })
 
 
@@ -129,10 +129,10 @@ def generate_qwen_response(
             "options": {
 
                 "temperature":
-                    0.2,
+                    0.3,
 
                 "num_predict":
-                    220,
+                    int(os.getenv("OLLAMA_NUM_PREDICT", "2048")),
             },
 
             "keep_alive":

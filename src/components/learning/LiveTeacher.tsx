@@ -506,7 +506,8 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
     const getFastTopicExplanation = async (
       topicName: string,
       sessionKey: string,
-      explicitContent?: string
+      explicitContent?: string,
+      alreadyTaughtUnits?: string[]
     ): Promise<string> => {
       const cacheKey = `${course || "course"}_${chapterTitle || "chapter"}_${topicName}`.toLowerCase();
 
@@ -521,12 +522,16 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
       }
 
       const topicContent = explicitContent || extractTopicSourceContent(topicName);
+      const priorSummary =
+        alreadyTaughtUnits && alreadyTaughtUnits.length > 0
+          ? `\nALREADY TAUGHT IN THIS LESSON (do NOT repeat these intros or points):\n${alreadyTaughtUnits.map((u) => `- ${u}`).join("\n")}`
+          : "";
       const requestPromise = (async () => {
         try {
           const explanation = await onExplain(
             topicContent,
             topicName,
-            `COURSE: ${course}\nCHAPTER: ${chapterTitle}`
+            `COURSE: ${course}\nCHAPTER: ${chapterTitle}${priorSummary}`
           );
           if (explanation && explanation.trim()) {
             topicCacheRef.current[cacheKey] = explanation;
@@ -1535,6 +1540,8 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
       const units = decomposeTopicUnits(topicTitle, topicContent);
       const courseLang = (course || "general").toLowerCase() as ProgrammingLanguage;
 
+      const alreadyTaughtUnits: string[] = [];
+
       for (let uIdx = 0; uIdx < units.length; uIdx++) {
         if (stopRef.current || !isMountedRef.current || activeSessionKeyRef.current !== sessionKey) return;
 
@@ -1550,9 +1557,11 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         const explanation = await getFastTopicExplanation(
           `${topicTitle} - ${unit.unitTitle}`,
           sessionKey,
-          unit.unitContent
+          unit.unitContent,
+          alreadyTaughtUnits
         );
         if (stopRef.current || !isMountedRef.current || activeSessionKeyRef.current !== sessionKey) return;
+        alreadyTaughtUnits.push(unit.unitTitle);
 
         const parsedInstruction = parseTeachingInstruction(
           explanation,
@@ -1907,24 +1916,27 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
                 </span>
               </div>
 
-              {/* Spoken Explanation Body — Sentence-Level Highlighting & Synchronization */}
+              {/* Spoken Explanation Body — Full Text Visible with Active Sentence Highlighting */}
               {currentUnitSentences.length > 0 && (
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-800 leading-relaxed font-medium space-y-1">
-                  {currentUnitSentences.slice(0, activeSentenceIndex + 1).map((sent, sIdx) => {
+                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 text-xs sm:text-sm text-slate-800 leading-relaxed font-medium whitespace-pre-wrap break-words space-y-1">
+                  {currentUnitSentences.map((sent, sIdx) => {
                     const isCurrent = sIdx === activeSentenceIndex;
+                    const isUpcoming = activeSentenceIndex >= 0 && sIdx > activeSentenceIndex;
                     return (
                       <span
                         key={sIdx}
                         ref={(el) => {
                           sentenceSpanRefs.current[sIdx] = el;
                         }}
-                        className={`transition-all duration-200 inline-block mr-1.5 ${
+                        className={`transition-all duration-200 block mb-1 ${
                           isCurrent
                             ? "bg-blue-100 text-blue-950 font-bold px-2 py-0.5 rounded-lg border border-blue-300/80 shadow-xs ring-2 ring-blue-500/15"
-                            : "text-slate-700"
+                            : isUpcoming
+                            ? "text-slate-600"
+                            : "text-slate-800"
                         }`}
                       >
-                        {sent}{" "}
+                        {sent}
                       </span>
                     );
                   })}

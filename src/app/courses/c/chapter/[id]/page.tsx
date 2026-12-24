@@ -314,12 +314,12 @@ You are a live interactive teacher explaining this C language unit.
 TOPIC: ${title}
 CONTENT: ${content}
 
-Teach this C section step-by-step:
-1. Core idea in simple terms.
-2. Why it matters in low-level memory and C programming.
-3. One small practical code example.
-4. Key takeaway for C developers.
-Concise classroom voice.
+Teach this C section thoroughly like a qualified engineering-college teacher:
+1. Clear definition and introduction (do not repeat earlier units' intros).
+2. Detailed simple-English explanation and why it matters in low-level memory and C programming.
+3. Complete relevant code example with expected output (labeled as expected) and line-by-line explanation.
+4. Important components, edge cases, common mistakes, and key takeaways.
+Do not artificially limit the explanation to 2 points or 2 short paragraphs.
 `,
           mode: "live-teaching",
           history: [],
@@ -343,12 +343,12 @@ You are a live interactive teacher explaining this C language unit.
 TOPIC: ${title}
 CONTENT: ${content}
 
-Teach this C section step-by-step:
-1. Core idea in simple terms.
-2. Why it matters in low-level memory and C programming.
-3. One small practical code example.
-4. Key takeaway for C developers.
-Concise classroom voice.
+Teach this C section thoroughly like a qualified engineering-college teacher:
+1. Clear definition and introduction (do not repeat earlier units' intros).
+2. Detailed simple-English explanation and why it matters in low-level memory and C programming.
+3. Complete relevant code example with expected output (labeled as expected) and line-by-line explanation.
+4. Important components, edge cases, common mistakes, and key takeaways.
+Do not artificially limit the explanation to 2 points or 2 short paragraphs.
 `,
               mode: "live-teaching",
               history: [],
@@ -618,7 +618,7 @@ ${getLessons()
           mode: effectiveMode,
           image: activeImage?.base64,
           imageMimeType: activeImage?.mime,
-          history: chatMessages.map((m) => ({ sender: m.sender, text: m.text })),
+          history: chatMessages.slice(-12).map((m) => ({ role: m.sender === "user" ? "user" : "model", content: m.text })),
         }),
       });
 

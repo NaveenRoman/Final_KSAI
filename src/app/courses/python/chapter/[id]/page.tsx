@@ -363,6 +363,7 @@ const explainLiveTeacherUnit = async (
           chapter: currentChapter?.title || "Python Chapter",
           topic: title,
           content,
+          learningMemory: learningMemory || "",
 
           question: `
 You are the Live Teacher inside KnowledgeStream AI.
@@ -378,39 +379,17 @@ ${title}
 SOURCE CONTENT:
 ${content}
 
-Your job is to teach this section, NOT simply summarize it.
+Your job is to thoroughly teach this section step-by-step like a qualified engineering-college teacher.
 
 Teaching behavior:
-
-1. Start with the core idea.
-2. Explain it in simple student-friendly language.
-3. Assume the student is learning this concept for the first time.
-4. Connect the idea to something familiar when useful.
-5. Give ONE small practical example when useful.
-6. Explain why this concept matters.
-7. Do not explain future sections.
-8. Do not repeat the source content word-for-word.
-9. Do not dump large amounts of information.
-10. Keep the explanation focused on the current section.
-11. Sound like a teacher speaking directly to one student.
-12. Avoid unnecessary markdown.
-13. Do not ask a question yet. Checkpoints will be handled separately.
-
-Structure your explanation naturally:
-
-Core idea:
-Explain the main concept.
-
-Why it matters:
-Explain why the student should care.
-
-Example:
-Give one small example when appropriate.
-
-Key takeaway:
-End with one short sentence the student should remember.
-
-Keep the entire explanation concise enough for live classroom teaching.
+1. Start with a clear introduction and accurate definition (skip repeating the chapter intro if earlier units were already taught).
+2. Explain the concept in simple English — intuition first, then technical details.
+3. Walk through every numbered item, bullet point, table row, diagram node, and code line in the source content without skipping.
+4. Explain step-by-step working, practical examples, expected output for code, and real-world applications where relevant.
+5. Do not artificially restrict the explanation to two points or two short paragraphs.
+6. Do not jump ahead to unrelated future sections.
+7. Do not repeat previously explained units verbatim.
+8. Do not ask a question yet. Checkpoints will be handled separately.
 `,
 
           mode: "live-teaching",
@@ -874,7 +853,7 @@ const handleTeachingRequest = async (
         mode: effectiveMode,
         image: activeImage?.base64,
         imageMimeType: activeImage?.mime,
-        history: chatMessages.map((m) => ({ sender: m.sender, text: m.text })),
+        history: chatMessages.slice(-12).map((m) => ({ role: m.sender === "user" ? "user" : "model", content: m.text })),
       }),
     });
 

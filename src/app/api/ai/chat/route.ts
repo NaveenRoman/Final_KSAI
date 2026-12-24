@@ -5,6 +5,7 @@ import { auth } from "@/lib/auth";
 import { parseSessionToken } from "@/lib/auth-cookie";
 import { findTrainedAnswer } from "@/lib/copilot-knowledge-base";
 import { callGeminiWithResilience } from "@/lib/ai/gemini-client";
+import { normalizeHistory, formatHistoryForPrompt } from "@/lib/ai/teaching-prompt";
 
 // Contextual fallback mentor if all external models are offline
 function generateContextualFallbackResponse(
@@ -170,7 +171,10 @@ ${challenge.constraints && Array.isArray(challenge.constraints) ? `CONSTRAINTS: 
 If the user asks about solving, debugging, or meeting challenge criteria, guide them towards fulfilling the challenge requirements!
 ` : "";
 
-    const prompt = `You are Codenthra AI, an intelligent programming mentor.
+    const normalizedHistory = normalizeHistory(history);
+    const historyBlock = formatHistoryForPrompt(normalizedHistory);
+
+    const prompt = `You are Codenthra AI, an intelligent programming mentor and teacher.
 
 ${studentContext}LEARNING LEVEL: ${learningLevel.toUpperCase()} (${levelGuidance})
 LANGUAGE: ${language}
@@ -181,20 +185,27 @@ CURRENT EDITOR CODE:
 ${code || "// (No code currently in editor)"}
 \`\`\`
 
+CONVERSATION HISTORY:
+${historyBlock}
+
 USER QUESTION:
 "${question}"
 
 INSTRUCTIONS:
-1. Answer the user's specific question directly, specifically referencing their actual code above.
-2. If the user asks about a variable, value, line, keyword, error, or logic, explain the exact line and context from their code.
-3. Be concise, direct, helpful, and friendly. Do not output generic greetings or unrelated boilerplate.`;
+1. Answer the user's specific question directly, thoroughly, and accurately, referencing their actual code above when relevant.
+2. Remember what was already explained in CONVERSATION HISTORY — do NOT repeat previous paragraphs verbatim or restart the same introduction.
+3. If the user asks to clarify a specific point, clarify that point directly without restarting everything.
+4. If the user asks for more detail, advance to new concepts, edge cases, or examples.
+5. For programming questions include working code, expected output (labeled as expected unless execution output was supplied), and line-by-line explanation.
+6. For numerical problems show given data, formula, substitution, step-by-step calculation, and final answer with units.
+7. Do not output generic greetings or unrelated boilerplate.`;
 
     const geminiResult = await callGeminiWithResilience({
       service: "chat",
       studentId: user?.id,
       prompt,
-      temperature: 0.3,
-      maxOutputTokens: 1000,
+      temperature: 0.35,
+      maxOutputTokens: 2500,
     });
 
     if (geminiResult.success && geminiResult.text) {
