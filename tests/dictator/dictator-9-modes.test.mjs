@@ -19,6 +19,7 @@ const {
     normalizeAndValidateDictatorPlan,
     normalizeDictatorCategory,
     normalizeDictatorPracticeLevel,
+    normalizeJavaSingleFilePublicTypes,
     parseDictatorAiJson,
     resolveDictatorMode,
     splitCodeIntoProgressiveSteps,
@@ -250,6 +251,171 @@ await test("Frontend & API files wire canonical 9-mode state, abort, stale guard
 
     const monacoSrc = fs.readFileSync(path.join(root, "src/components/editor/MonacoEditor.tsx"), "utf8");
     assert.ok(monacoSrc.includes("scheduledSessionId !== latestSessionIdRef.current"), "Monaco debounce timer must guard against stale session");
+});
+
+// 9. Java prompt explicitly enforces single-file Main.java with Main as only public top-level type
+await test("Java prompt requires single Main.java file and only Main as public top-level type", () => {
+    const mode = resolveDictatorMode({ studentCategory: "advanced", practiceLevel: "1" });
+    const prompt = buildDictatorGenerationPrompt({
+        language: "java",
+        project: "Java Queue",
+        mode,
+        activeFileName: "Main.java",
+    });
+    assert.ok(prompt.includes("single `Main.java` file"));
+    assert.ok(prompt.includes("ONLY `public` top-level type"));
+    assert.ok(prompt.includes("package-private"));
+    assert.ok(prompt.includes("public interface Foo"));
+    assert.ok(prompt.includes("public enum Status"));
+    assert.ok(prompt.includes("public record Pair"));
+});
+
+// 10. normalizeJavaSingleFilePublicTypes strips accidental public on non-Main top-level types
+await test("normalizeJavaSingleFilePublicTypes handles interface, class, enum, record, @interface, generics, and annotations", () => {
+    const input = [
+        "import java.util.*;",
+        "",
+        '// public interface CommentedOut {}',
+        '/* public class BlockCommented {} */',
+        '@SuppressWarnings("public class InAnnotation")',
+        'public interface IQueue<T extends Comparable<T>> {',
+        "    public void enqueue(T item);",
+        "    public T dequeue();",
+        "}",
+        "",
+        "public /* keep */ abstract class BaseQueue<T> implements IQueue<T> {",
+        "    public BaseQueue() {}",
+        "    public int size() { return 0; }",
+        "}",
+        "",
+        "public final class HelperQueue<T extends Comparable<T>> extends BaseQueue<T> {",
+        "    public static class NestedNode<E> {",
+        "        public final E value;",
+        "        public NestedNode(E value) { this.value = value; }",
+        "    }",
+        "    public enum NestedKind { FAST, SAFE }",
+        "    public interface NestedCallback { public void onDone(); }",
+        "    public record NestedPair<A, B>(A a, B b) {}",
+        "    public void enqueue(T item) {}",
+        "    public T dequeue() { return null; }",
+        "}",
+        "",
+        "public enum QueueStatus { EMPTY, READY, FULL }",
+        "",
+        "public record QueueItem<T>(int id, T payload) {}",
+        "",
+        "public @interface QueueTag { String value() default \"ok\"; }",
+        "",
+        "public class Main {",
+        "    public static class MainNested {",
+        "        public void greet() {",
+        '            String s = "public class FakeInString {}";',
+        '            String tb = """',
+        "                public enum FakeInTextBlock {}",
+        '                """;',
+        "            char brace = '{';",
+        "            System.out.println(s + tb + brace);",
+        "        }",
+        "    }",
+        "    public static void main(String[] args) {",
+        "        new MainNested().greet();",
+        "    }",
+        "}",
+    ].join("\n");
+
+    const out = normalizeJavaSingleFilePublicTypes(input);
+
+    // Stripped top-level non-Main declarations
+    assert.ok(out.includes("\ninterface IQueue<T extends Comparable<T>> {"), "public interface must be normalized");
+    assert.ok(!out.includes("\npublic interface IQueue"), "public interface IQueue must not remain");
+    assert.ok(out.includes("\n/* keep */ abstract class BaseQueue<T>"), "public abstract class must be normalized preserving comment");
+    assert.ok(out.includes("\nfinal class HelperQueue<T extends Comparable<T>>"), "public final class must be normalized");
+    assert.ok(out.includes("\nenum QueueStatus { EMPTY, READY, FULL }"), "public enum must be normalized");
+    assert.ok(out.includes("\nrecord QueueItem<T>(int id, T payload) {}"), "public record must be normalized");
+    assert.ok(out.includes("\n@interface QueueTag {"), "public @interface must be normalized");
+
+    // Preserved Main, annotations, comments, strings, text blocks, methods, constructors, and nested types
+    assert.ok(out.includes("\npublic class Main {"), "public class Main must remain public");
+    assert.ok(out.includes('@SuppressWarnings("public class InAnnotation")'), "annotation string must be preserved");
+    assert.ok(out.includes("// public interface CommentedOut {}"), "line comment must be preserved");
+    assert.ok(out.includes("/* public class BlockCommented {} */"), "block comment must be preserved");
+    assert.ok(out.includes('String s = "public class FakeInString {}";'), "string literal must be preserved");
+    assert.ok(out.includes("public enum FakeInTextBlock {}"), "text block content must be preserved");
+    assert.ok(out.includes("public void enqueue(T item);"), "interface method must stay public");
+    assert.ok(out.includes("public BaseQueue() {}"), "constructor must stay public");
+    assert.ok(out.includes("public int size() { return 0; }"), "method must stay public");
+    assert.ok(out.includes("public static class NestedNode<E> {"), "nested class must stay public");
+    assert.ok(out.includes("public final E value;"), "nested field must stay public");
+    assert.ok(out.includes("public enum NestedKind { FAST, SAFE }"), "nested enum must stay public");
+    assert.ok(out.includes("public interface NestedCallback"), "nested interface must stay public");
+    assert.ok(out.includes("public record NestedPair<A, B>(A a, B b) {}"), "nested record must stay public");
+    assert.ok(out.includes("public static class MainNested {"), "nested class inside Main must stay public");
+    assert.ok(out.includes("public static void main(String[] args) {"), "main method must stay public");
+});
+
+// 11. normalizeAndValidateDictatorPlan tracks braceDepth across stepCode chunks
+await test("normalizeAndValidateDictatorPlan normalizes top-level public interface step while keeping nested public class", () => {
+    const mode = resolveDictatorMode({ studentCategory: "advanced", practiceLevel: "1" });
+    const raw = {
+        primaryFile: "Main.java",
+        steps: [
+            {
+                step: 1,
+                title: "Define Queue Interface",
+                stepCode: "public interface IQueue<T> {\n    public void enqueue(T item);\n}\n\n",
+                code: "public interface IQueue<T> {\n    public void enqueue(T item);\n}\n\n",
+                expected: "public interface IQueue<T> {",
+                example: "public interface IQueue<T> {",
+                hint: "Type public interface IQueue<T> {",
+                instruction: "Declare public interface IQueue<T> {",
+            },
+            {
+                step: 2,
+                title: "Open Main Class",
+                stepCode: "public class Main {\n",
+                code: "public interface IQueue<T> {\n    public void enqueue(T item);\n}\n\npublic class Main {\n",
+                expected: "public class Main {",
+            },
+            {
+                step: 3,
+                title: "Add Nested Helper",
+                stepCode: "    public static class Node<T> {\n        public T val;\n    }\n",
+                code: "public interface IQueue<T> {\n    public void enqueue(T item);\n}\n\npublic class Main {\n    public static class Node<T> {\n        public T val;\n    }\n",
+                expected: "public static class Node<T> {",
+            },
+            {
+                step: 4,
+                title: "Add Main Method",
+                stepCode: "    public static void main(String[] args) {\n        System.out.println(\"OK\");\n    }\n}\n",
+                code: "public interface IQueue<T> {\n    public void enqueue(T item);\n}\n\npublic class Main {\n    public static class Node<T> {\n        public T val;\n    }\n    public static void main(String[] args) {\n        System.out.println(\"OK\");\n    }\n}\n",
+                expected: "public static void main(String[] args) {",
+            },
+        ],
+    };
+
+    const res = normalizeAndValidateDictatorPlan(raw, mode, "java", "Java Queue");
+    assert.equal(res.valid, true, res.reason);
+    const { steps, files } = res.plan;
+
+    // Step 1 stripped everywhere including expected/hint/instruction/example
+    assert.ok(steps[0].stepCode.startsWith("interface IQueue<T> {"));
+    assert.ok(steps[0].stepCode.includes("public void enqueue(T item);"));
+    assert.equal(steps[0].expected, "interface IQueue<T> {");
+    assert.equal(steps[0].example, "interface IQueue<T> {");
+    assert.ok(!steps[0].hint.includes("public interface IQueue"));
+    assert.ok(!steps[0].instruction.includes("public interface IQueue"));
+
+    // Step 2 keeps public class Main
+    assert.ok(steps[1].stepCode.includes("public class Main {"));
+
+    // Step 3 keeps public on nested class inside Main even though stepCode starts inside braceDepth 1
+    assert.ok(steps[2].stepCode.includes("public static class Node<T> {"));
+    assert.equal(steps[2].expected, "public static class Node<T> {");
+
+    // Final file content also normalized
+    assert.ok(files[0].content.startsWith("interface IQueue<T> {"));
+    assert.ok(files[0].content.includes("public class Main {"));
+    assert.ok(files[0].content.includes("public static class Node<T> {"));
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);
