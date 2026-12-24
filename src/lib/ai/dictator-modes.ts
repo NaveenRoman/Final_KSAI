@@ -296,7 +296,7 @@ export function buildDictatorGenerationPrompt(params: {
 
     const languageRules =
         displayLang === "Java"
-            ? "- Java: MUST contain `public class Main` with `public static void main(String[] args)`. No package declarations. Only standard JDK imports (`java.util.*`, `java.io.*`, `java.util.concurrent.*`). Helper classes MUST be package-private in the same file so `javac Main.java` compiles cleanly."
+            ? "- Java: MUST compile cleanly as a single `Main.java` file via `javac Main.java`. `Main` MUST be the ONLY `public` top-level type (`public class Main` with `public static void main(String[] args)`). All other top-level helper classes, abstract classes, interfaces, enums, records, and annotations MUST be package-private (NO `public` modifier — never write `public interface Foo`, `public class Helper`, `public enum Status`, or `public record Pair` at top level). No package declarations. Only standard JDK imports (`java.util.*`, `java.io.*`, `java.util.concurrent.*`). Nested types, methods, and constructors inside `Main` or helper types may remain `public`."
             : displayLang === "Python"
             ? "- Python 3: Clean idiomatic Python with `def main():` and `if __name__ == '__main__': main()`. Use only standard library modules."
             : displayLang === "C++"
@@ -550,6 +550,331 @@ const DUMMY_PLACEHOLDER_PATTERNS = [
     /class\s+\w*Model\s*\{\s*private\s+String\s+name;\s*private\s+int\s+priority;/i,
 ];
 
+interface JavaScanState {
+    braceDepth: number;
+    parenDepth: number;
+    inLineComment: boolean;
+    inBlockComment: boolean;
+    inString: boolean;
+    inTextBlock: boolean;
+    inChar: boolean;
+    inModifierHeader: boolean;
+    expectingAnnotationName: boolean;
+    awaitingTypeName: boolean;
+    pendingPublicSpan: { start: number; end: number } | null;
+    prevToken: string;
+}
+
+function createJavaScanState(): JavaScanState {
+    return {
+        braceDepth: 0,
+        parenDepth: 0,
+        inLineComment: false,
+        inBlockComment: false,
+        inString: false,
+        inTextBlock: false,
+        inChar: false,
+        inModifierHeader: true,
+        expectingAnnotationName: false,
+        awaitingTypeName: false,
+        pendingPublicSpan: null,
+        prevToken: "",
+    };
+}
+
+const JAVA_TYPE_KEYWORDS = new Set(["class", "interface", "enum", "record"]);
+const JAVA_TYPE_MODIFIERS = new Set([
+    "public",
+    "protected",
+    "private",
+    "abstract",
+    "final",
+    "static",
+    "strictfp",
+    "sealed",
+    "non-sealed",
+]);
+
+function isIdentStart(ch: string): boolean {
+    return /[A-Za-z_$]/.test(ch);
+}
+
+function isIdentPart(ch: string): boolean {
+    return /[A-Za-z0-9_$]/.test(ch);
+}
+
+/**
+ * Safely strips accidental `public` modifiers from top-level Java type declarations
+ * whose name is not `Main` (class, interface, @interface, enum, record).
+ * Preserves methods, constructors, fields, nested types (braceDepth > 0), generics,
+ * annotations, comments, char literals, string literals, and text blocks.
+ */
+function normalizeJavaSingleFilePublicTypesWithState(
+    code: string,
+    initialState?: JavaScanState
+): {
+    code: string;
+    state: JavaScanState;
+    strippedTypes: Array<{ keyword: string; name: string }>;
+} {
+    const state: JavaScanState = initialState ? { ...initialState } : createJavaScanState();
+    const removals: Array<{ start: number; end: number }> = [];
+    const strippedTypes: Array<{ keyword: string; name: string }> = [];
+    let lastTypeKeyword = "";
+    let i = 0;
+    const len = code.length;
+
+    while (i < len) {
+        const ch = code[i];
+        const next = i + 1 < len ? code[i + 1] : "";
+        const next2 = i + 2 < len ? code[i + 2] : "";
+
+        // Inside line comment
+        if (state.inLineComment) {
+            if (ch === "\n") state.inLineComment = false;
+            i++;
+            continue;
+        }
+        // Inside block comment
+        if (state.inBlockComment) {
+            if (ch === "*" && next === "/") {
+                state.inBlockComment = false;
+                i += 2;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        // Inside text block """..."""
+        if (state.inTextBlock) {
+            if (ch === "\\") {
+                i += 2;
+                continue;
+            }
+            if (ch === '"' && next === '"' && next2 === '"') {
+                state.inTextBlock = false;
+                i += 3;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        // Inside string literal "..."
+        if (state.inString) {
+            if (ch === "\\") {
+                i += 2;
+                continue;
+            }
+            if (ch === '"') state.inString = false;
+            i++;
+            continue;
+        }
+        // Inside char literal '...'
+        if (state.inChar) {
+            if (ch === "\\") {
+                i += 2;
+                continue;
+            }
+            if (ch === "'") state.inChar = false;
+            i++;
+            continue;
+        }
+
+        // Start of comments / literals
+        if (ch === "/" && next === "/") {
+            state.inLineComment = true;
+            i += 2;
+            continue;
+        }
+        if (ch === "/" && next === "*") {
+            state.inBlockComment = true;
+            i += 2;
+            continue;
+        }
+        if (ch === '"' && next === '"' && next2 === '"') {
+            state.inTextBlock = true;
+            i += 3;
+            continue;
+        }
+        if (ch === '"') {
+            state.inString = true;
+            i++;
+            continue;
+        }
+        if (ch === "'") {
+            state.inChar = true;
+            i++;
+            continue;
+        }
+
+        // Track parentheses (e.g., annotation arguments, record headers)
+        if (ch === "(") {
+            state.parenDepth++;
+            state.expectingAnnotationName = false;
+            i++;
+            continue;
+        }
+        if (ch === ")") {
+            state.parenDepth = Math.max(0, state.parenDepth - 1);
+            i++;
+            continue;
+        }
+
+        // Track braces (only top-level depth 0 declarations are normalized)
+        if (ch === "{") {
+            state.braceDepth++;
+            state.inModifierHeader = false;
+            state.awaitingTypeName = false;
+            state.expectingAnnotationName = false;
+            state.pendingPublicSpan = null;
+            state.prevToken = "{";
+            i++;
+            continue;
+        }
+        if (ch === "}") {
+            state.braceDepth = Math.max(0, state.braceDepth - 1);
+            if (state.braceDepth === 0 && state.parenDepth === 0) {
+                state.inModifierHeader = true;
+                state.awaitingTypeName = false;
+                state.expectingAnnotationName = false;
+                state.pendingPublicSpan = null;
+            }
+            state.prevToken = "}";
+            i++;
+            continue;
+        }
+        if (ch === ";") {
+            if (state.braceDepth === 0 && state.parenDepth === 0) {
+                state.inModifierHeader = true;
+                state.awaitingTypeName = false;
+                state.expectingAnnotationName = false;
+                state.pendingPublicSpan = null;
+            }
+            state.prevToken = ";";
+            i++;
+            continue;
+        }
+
+        // Whitespace
+        if (/\s/.test(ch)) {
+            i++;
+            continue;
+        }
+
+        // Only analyze top-level declaration tokens when outside braces and parens
+        if (state.braceDepth === 0 && state.parenDepth === 0) {
+            if (ch === "@") {
+                // Distinguish `@interface` annotation type declaration from `@Annotation`
+                const afterAt = code.slice(i + 1);
+                const kwMatch = afterAt.match(/^interface\b/);
+                if (kwMatch && state.inModifierHeader) {
+                    state.awaitingTypeName = true;
+                    lastTypeKeyword = "@interface";
+                    state.prevToken = "@interface";
+                    i += 1 + "interface".length;
+                    continue;
+                }
+                state.expectingAnnotationName = true;
+                state.prevToken = "@";
+                i++;
+                continue;
+            }
+
+            if (isIdentStart(ch)) {
+                const start = i;
+                i++;
+                while (i < len && isIdentPart(code[i])) i++;
+                // Support hyphenated `non-sealed` modifier token
+                let token = code.slice(start, i);
+                if (token === "non" && code.slice(i, i + 7) === "-sealed" && !isIdentPart(code[i + 7] || "")) {
+                    i += 7;
+                    token = "non-sealed";
+                }
+
+                if (state.expectingAnnotationName) {
+                    // Dotted annotation names like `@java.lang.Deprecated` stay in annotation name mode
+                    if (code[i] === ".") {
+                        state.prevToken = token;
+                        continue;
+                    }
+                    state.expectingAnnotationName = false;
+                    state.prevToken = token;
+                    continue;
+                }
+
+                if (state.awaitingTypeName) {
+                    if (token !== "Main" && state.pendingPublicSpan) {
+                        removals.push(state.pendingPublicSpan);
+                        strippedTypes.push({ keyword: lastTypeKeyword, name: token });
+                    }
+                    state.awaitingTypeName = false;
+                    state.inModifierHeader = false;
+                    state.pendingPublicSpan = null;
+                    state.prevToken = token;
+                    continue;
+                }
+
+                if (state.inModifierHeader) {
+                    if (token === "public") {
+                        // Capture trailing horizontal spaces/tabs so we leave clean formatting
+                        let end = i;
+                        while (end < len && (code[end] === " " || code[end] === "\t")) {
+                            end++;
+                        }
+                        if (!state.pendingPublicSpan) {
+                            state.pendingPublicSpan = { start, end };
+                        }
+                    } else if (JAVA_TYPE_KEYWORDS.has(token)) {
+                        state.awaitingTypeName = true;
+                        lastTypeKeyword = token;
+                    } else if (!JAVA_TYPE_MODIFIERS.has(token)) {
+                        // Hit `import`, `package`, `module`, etc. — not a type modifier header
+                        state.inModifierHeader = false;
+                        state.pendingPublicSpan = null;
+                    }
+                }
+
+                state.prevToken = token;
+                continue;
+            }
+        }
+
+        i++;
+    }
+
+    if (removals.length === 0) {
+        return { code, state, strippedTypes };
+    }
+
+    let result = "";
+    let cursor = 0;
+    for (const span of removals) {
+        result += code.slice(cursor, span.start);
+        cursor = span.end;
+    }
+    result += code.slice(cursor);
+
+    return { code: result, state, strippedTypes };
+}
+
+export function normalizeJavaSingleFilePublicTypes(code: string): string {
+    return normalizeJavaSingleFilePublicTypesWithState(code).code;
+}
+
+function replaceStrippedPublicTypeText(
+    text: string,
+    strippedTypes: Array<{ keyword: string; name: string }>
+): string {
+    let out = text;
+    for (const { keyword, name } of strippedTypes) {
+        const escapedKeyword = keyword.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const pattern = new RegExp(`\\bpublic[ \\t]+((?:(?:abstract|final|sealed|non-sealed|strictfp|static)[ \\t]+)*${escapedKeyword}[ \\t]+${escapedName}\\b)`, "g");
+        out = out.replace(pattern, "$1");
+    }
+    return out;
+}
+
 /**
  * Validates and normalizes a Dictator plan payload returned by Django or Gemini.
  */
@@ -621,19 +946,42 @@ export function normalizeAndValidateDictatorPlan(
         }
     }
 
-    // Basic language sanity check for Java
-    if (displayLang === "Java" && !/\bclass\s+Main\b/.test(finalCode)) {
-        return { valid: false, reason: "Generated Java code is missing class Main." };
+    // Basic language sanity check for Java + normalize accidental public top-level non-Main types
+    if (displayLang === "Java") {
+        finalCode = normalizeJavaSingleFilePublicTypes(finalCode);
+        if (!/\bclass\s+Main\b/.test(finalCode)) {
+            return { valid: false, reason: "Generated Java code is missing class Main." };
+        }
     }
 
     // Build normalized progressive steps
     let steps: DictatorStepData[] = [];
     if (rawSteps.length >= 2) {
         let accum = "";
+        let javaStepState: JavaScanState | undefined = displayLang === "Java" ? createJavaScanState() : undefined;
         for (let i = 0; i < rawSteps.length; i++) {
             const s = rawSteps[i] || {};
-            const rawStepCode = typeof s.stepCode === "string" ? s.stepCode : "";
-            const rawCumCode = typeof s.code === "string" ? s.code : "";
+            let rawStepCode = typeof s.stepCode === "string" ? s.stepCode : "";
+            let rawCumCode = typeof s.code === "string" ? s.code : "";
+            let strippedForStep: Array<{ keyword: string; name: string }> = [];
+
+            if (displayLang === "Java") {
+                if (rawStepCode) {
+                    const normChunk = normalizeJavaSingleFilePublicTypesWithState(rawStepCode, javaStepState);
+                    rawStepCode = normChunk.code;
+                    javaStepState = normChunk.state;
+                    strippedForStep = normChunk.strippedTypes;
+                }
+                if (rawCumCode) {
+                    const normCum = normalizeJavaSingleFilePublicTypesWithState(rawCumCode);
+                    rawCumCode = normCum.code;
+                    if (!rawStepCode) {
+                        javaStepState = normCum.state;
+                        strippedForStep = normCum.strippedTypes;
+                    }
+                }
+            }
+
             if (rawCumCode && rawCumCode.includes("\n") && rawCumCode.length >= accum.length) {
                 accum = rawCumCode;
             } else if (rawStepCode) {
@@ -643,25 +991,34 @@ export function normalizeAndValidateDictatorPlan(
             }
             const stepCode = rawStepCode || rawCumCode;
             const rawExpected = typeof s.expected === "string" ? s.expected.trim() : "";
+            const normExpected =
+                displayLang === "Java" && strippedForStep.length > 0
+                    ? replaceStrippedPublicTypeText(rawExpected, strippedForStep)
+                    : rawExpected;
             // Replace English-only expected labels with actual code line from stepCode
-            const looksLikeCode = rawExpected.length > 0 && (
-                /[;{}()=.<>[\]:+\-*/]/.test(rawExpected) ||
-                stepCode.includes(rawExpected)
+            const looksLikeCode = normExpected.length > 0 && (
+                /[;{}()=.<>[\]:+\-*/]/.test(normExpected) ||
+                stepCode.includes(normExpected)
             );
-            const expected = looksLikeCode ? rawExpected : pickExpectedToken(stepCode);
+            const expected = looksLikeCode ? normExpected : pickExpectedToken(stepCode);
+
+            const applyStripped = (val: string) =>
+                displayLang === "Java" && strippedForStep.length > 0
+                    ? replaceStrippedPublicTypeText(val, strippedForStep)
+                    : val;
 
             steps.push({
                 step: i + 1,
                 title: String(s.title || `Step ${i + 1}`),
                 concept: String(s.concept || s.title || `Step ${i + 1}`),
-                instruction: String(s.instruction || `Type step ${i + 1}: ${expected}`),
+                instruction: applyStripped(String(s.instruction || `Type step ${i + 1}: ${expected}`)),
                 explanation: String(s.explanation || `${mode.categoryLabel} ${mode.levelLabel} implementation step.`),
                 why: String(s.why || mode.architecture),
-                example: String(s.example || expected),
+                example: applyStripped(String(s.example || expected)),
                 code: accum,
                 stepCode,
-                hint: String(s.hint || `Start with: ${expected}`),
-                speech: String(s.speech || `Step ${i + 1}. ${s.title || expected}`),
+                hint: applyStripped(String(s.hint || `Start with: ${expected}`)),
+                speech: applyStripped(String(s.speech || `Step ${i + 1}. ${s.title || expected}`)),
                 expected,
                 type: (["keyword", "identifier", "symbol", "method", "statement", "structure"].includes(s.type)
                     ? s.type
@@ -680,11 +1037,17 @@ export function normalizeAndValidateDictatorPlan(
     const completeCode = steps[steps.length - 1].code || finalCode;
     const files =
         Array.isArray(raw.files) && raw.files.length > 0
-            ? raw.files.map((f: any, idx: number) => ({
-                  name: String(f?.name || (idx === 0 ? primaryFile : `file_${idx + 1}.txt`)),
-                  content: idx === 0 && !f?.content ? completeCode : String(f?.content || ""),
-                  language: f?.language ? String(f.language) : language,
-              }))
+            ? raw.files.map((f: any, idx: number) => {
+                  let content = idx === 0 && !f?.content ? completeCode : String(f?.content || "");
+                  if (displayLang === "Java" && (idx === 0 || String(f?.name || "") === "Main.java")) {
+                      content = normalizeJavaSingleFilePublicTypes(content);
+                  }
+                  return {
+                      name: String(f?.name || (idx === 0 ? primaryFile : `file_${idx + 1}.txt`)),
+                      content,
+                      language: f?.language ? String(f.language) : language,
+                  };
+              })
             : [{ name: primaryFile, content: completeCode, language }];
 
     const programId = buildDictatorProgramId(language, project, mode.category, mode.practiceLevel);
