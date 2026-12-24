@@ -8,6 +8,10 @@
  */
 
 import type { DictatorStep } from "./DictatorPlanner";
+import {
+    resolveDictatorMode,
+    splitCodeIntoProgressiveSteps,
+} from "@/lib/ai/dictator-modes";
 
 export interface DictatorTeachingUnit {
     token: string;
@@ -245,22 +249,15 @@ export function synthesizeUniversalProgram(
     const task = classifyProjectTask(project);
     const p = project.trim() || "Program";
 
-    let cat = (studentCategory || "").toLowerCase().trim();
-    const rawLvl = (level || "beginner").toLowerCase().trim();
-    if (!cat) {
-        if (rawLvl.includes("adv")) cat = "advanced";
-        else if (rawLvl.includes("int")) cat = "intermediate";
-        else cat = "beginner";
-    }
-
-    let subLvl = String(practiceLevel || "").trim();
-    if (!subLvl || subLvl === "undefined") {
-        if (rawLvl.includes("3") || rawLvl.includes("l3")) subLvl = "3";
-        else if (rawLvl.includes("2") || rawLvl.includes("l2")) subLvl = "2";
-        else subLvl = "1";
-    }
+    const modeSpec = resolveDictatorMode({ studentCategory, practiceLevel, level });
+    const cat = modeSpec.category;
+    const subLvl = modeSpec.practiceLevel;
 
     function singleStep(code: string, title: string, instruction: string, explanation: string, why: string, hint: string): DictatorTeachingUnit[] {
+        const steps = splitCodeIntoProgressiveSteps(code, normLang, title, modeSpec, [explanation, why, hint]);
+        if (steps.length > 0) {
+            return convertStepsToTeachingUnits(steps, modeSpec.modeKey, normLang);
+        }
         return buildUnitsFromSequence([
             {
                 token: code,
@@ -599,7 +596,9 @@ export function generateCUnits(project: string, level: string = "beginner"): Dic
 export function generateTeachingUnits(
     project: string,
     language: string = "java",
-    level: string = "beginner"
+    level: string = "beginner",
+    studentCategory?: string,
+    practiceLevel?: string | number
 ): DictatorTeachingUnit[] {
-    return synthesizeUniversalProgram(project, language, level);
+    return synthesizeUniversalProgram(project, language, level, studentCategory, practiceLevel);
 }

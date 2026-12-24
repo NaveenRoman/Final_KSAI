@@ -11,6 +11,7 @@ import {
 import type { DictatorStep } from "./dictator/DictatorPlanner";
 import type { DictatorTeachingUnit } from "./dictator/DictatorTokenizer";
 import type { DictatorMessage } from "./dictator/DictatorEngine";
+import type { DictatorCategory, DictatorPracticeLevel } from "@/lib/ai/dictator-modes";
 
 type AIResultMode =
     | "explain"
@@ -36,6 +37,12 @@ interface AIResultContextType {
     dictatorRequirements: string[];
     dictatorCompleted: boolean;
     dictatorFeedback: string;
+    dictatorCategory: DictatorCategory;
+    dictatorPracticeLevel: DictatorPracticeLevel;
+    dictatorActiveModeKey: string;
+    dictatorProgramId: string;
+    dictatorProvider: string;
+    dictatorError: string;
 
     // Progressive Word-by-Word Units State
     dictatorUnits: DictatorTeachingUnit[];
@@ -60,6 +67,12 @@ interface AIResultContextType {
     setDictatorRequirements: (reqs: string[]) => void;
     setDictatorCompleted: (completed: boolean) => void;
     setDictatorFeedback: (feedback: string) => void;
+    setDictatorCategory: (category: DictatorCategory) => void;
+    setDictatorPracticeLevel: (practiceLevel: DictatorPracticeLevel) => void;
+    setDictatorActiveModeKey: (modeKey: string) => void;
+    setDictatorProgramId: (programId: string) => void;
+    setDictatorProvider: (provider: string) => void;
+    setDictatorError: (error: string) => void;
 
     setDictatorUnits: (units: DictatorTeachingUnit[]) => void;
     setDictatorCurrentUnit: (unit: number | ((prev: number) => number)) => void;
@@ -96,6 +109,12 @@ export function AIResultProvider({
     const [dictatorRequirements, setDictatorRequirements] = useState<string[]>([]);
     const [dictatorCompleted, setDictatorCompleted] = useState(false);
     const [dictatorFeedback, setDictatorFeedback] = useState("");
+    const [dictatorCategory, setDictatorCategory] = useState<DictatorCategory>("beginner");
+    const [dictatorPracticeLevel, setDictatorPracticeLevel] = useState<DictatorPracticeLevel>("1");
+    const [dictatorActiveModeKey, setDictatorActiveModeKey] = useState("");
+    const [dictatorProgramId, setDictatorProgramId] = useState("");
+    const [dictatorProvider, setDictatorProvider] = useState("");
+    const [dictatorError, setDictatorError] = useState("");
 
     // Progressive Units State
     const [dictatorUnits, setDictatorUnits] = useState<DictatorTeachingUnit[]>([]);
@@ -124,6 +143,10 @@ export function AIResultProvider({
         setDictatorRequirements([]);
         setDictatorCompleted(false);
         setDictatorFeedback("");
+        setDictatorActiveModeKey("");
+        setDictatorProgramId("");
+        setDictatorProvider("");
+        setDictatorError("");
         setDictatorUnits([]);
         setDictatorCurrentUnit(0);
         setDictatorValidationStatus("typing");
@@ -156,6 +179,12 @@ export function AIResultProvider({
                 dictatorRequirements,
                 dictatorCompleted,
                 dictatorFeedback,
+                dictatorCategory,
+                dictatorPracticeLevel,
+                dictatorActiveModeKey,
+                dictatorProgramId,
+                dictatorProvider,
+                dictatorError,
 
                 dictatorUnits,
                 dictatorCurrentUnit,
@@ -179,6 +208,12 @@ export function AIResultProvider({
                 setDictatorRequirements,
                 setDictatorCompleted,
                 setDictatorFeedback,
+                setDictatorCategory,
+                setDictatorPracticeLevel,
+                setDictatorActiveModeKey,
+                setDictatorProgramId,
+                setDictatorProvider,
+                setDictatorError,
 
                 setDictatorUnits,
                 setDictatorCurrentUnit,

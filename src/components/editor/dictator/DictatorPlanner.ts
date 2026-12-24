@@ -1,6 +1,12 @@
-import { synthesizeUniversalProgram, DictatorTeachingUnit } from "./DictatorTokenizer";
+import { synthesizeUniversalProgram } from "./DictatorTokenizer";
 import { buildChallengeDictatorPlan } from "@/lib/challenges/challenge-dictator-builder";
 import { normalizeCourseSlug } from "@/lib/challenges/challenge-bank";
+import {
+    buildDictatorProgramId,
+    getDefaultFileNameForLanguage,
+    resolveDictatorMode,
+    type DictatorModeKey,
+} from "@/lib/ai/dictator-modes";
 
 export interface DictatorStep {
     step: number;
@@ -111,110 +117,144 @@ export async function fetchDictatorPlan(
         constraints?: string[];
         course?: string;
         chapterOrder?: number;
-    }
+    },
+    signal?: AbortSignal
 ): Promise<{
     steps: DictatorStep[];
     requirements: string[];
     primaryFile?: string;
     files?: Array<{ name: string; path?: string; content: string; language: string; isPrimary?: boolean }>;
+    modeKey: DictatorModeKey;
+    studentCategory: string;
+    learningGroup: string;
+    practiceLevel: string;
+    practiceLevelNumber: "1" | "2" | "3";
+    programId: string;
+    provider?: string;
+    model?: string;
 }> {
-    try {
-        const payload = {
-            project,
-            topic: project,
-            language,
-            level,
-            learningLevel: level,
-            studentCategory: studentCategory || level,
-            learningGroup: (studentCategory || level).toUpperCase(),
-            practiceLevel: String(practiceLevel || "1"),
-            iteration: iteration || 1,
-            sessionId,
-            challengeId: challengeMetadata?.id,
-            challengeObjective: challengeMetadata?.objective,
-            challengeDescription: challengeMetadata?.description,
-            starterCode: challengeMetadata?.starterCode,
-            referenceSolution: challengeMetadata?.referenceSolution,
-            constraints: challengeMetadata?.constraints,
-            activeFileName: activeFileName || (language.toLowerCase() === "java" ? "Main.java" : language.toLowerCase() === "c" ? "main.c" : (language.toLowerCase() === "cpp" || language.toLowerCase() === "c++") ? "main.cpp" : "main.py"),
-            activeFilePath: activeFilePath || activeFileName || (language.toLowerCase() === "java" ? "Main.java" : language.toLowerCase() === "c" ? "main.c" : (language.toLowerCase() === "cpp" || language.toLowerCase() === "c++") ? "main.cpp" : "main.py"),
-            activeFileContent: activeFileContent || "",
-            projectFiles: projectFiles || [],
-        };
-
-        console.log("[DICTATOR FRONTEND] Sending API Request:", {
-            Language: payload.language,
-            Topic: payload.topic,
-            ChallengeId: payload.challengeId,
-            LearningGroup: payload.learningGroup,
-            PracticeLevel: payload.practiceLevel,
-        });
-
-        const res = await fetch("/api/ai/dictator", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payload),
-        });
-
-        if (res.ok) {
-            const data = await res.json();
-            const rawSteps = data?.steps || data?.data?.steps || [];
-            const reqs = data?.requirements || data?.data?.requirements || [];
-            const primaryFile = data?.primaryFile || data?.data?.primaryFile;
-            const files = data?.files || data?.data?.files || [];
-            if (Array.isArray(rawSteps) && rawSteps.length >= 1) {
-                const steps = rawSteps.map((s: any, idx: number) => ({
-                    step: s.step || idx + 1,
-                    title: s.title || `Step ${idx + 1}`,
-                    concept: s.concept || "Programming Step",
-                    instruction: s.instruction || "Follow the step instructions.",
-                    explanation: s.explanation || "",
-                    why: s.why || "",
-                    example: s.example || "",
-                    code: s.code || "",
-                    stepCode: s.stepCode || s.code || "",
-                    hint: s.hint || "",
-                    speech: s.speech || s.instruction || "",
-                    expected: s.expected || "",
-                    type: s.type || "statement",
-                }));
-                return {
-                    steps,
-                    requirements: Array.isArray(reqs) && reqs.length > 0 ? reqs : [
-                        "Program structure & headers",
-                        "Data declarations",
-                        "Core algorithm & logic",
-                        "Output formatting"
-                    ],
-                    primaryFile,
-                    files,
-                };
-            }
-        }
-    } catch (err) {
-        console.warn("Could not fetch remote dictator plan, using verified local synthesizer:", err);
-    }
-
-    const fallbackSteps = createDictatorPlan(
-        project,
-        language,
-        level,
+    const modeSpec = resolveDictatorMode({
         studentCategory,
         practiceLevel,
-        challengeMetadata
-    );
-    const challengeReqs = challengeMetadata?.objective
-        ? [challengeMetadata.objective, ...(challengeMetadata.constraints || [])]
-        : [
+        level,
+    });
+    const defaultFile = activeFileName || getDefaultFileNameForLanguage(language);
+
+    const payload = {
+        project,
+        topic: project,
+        language,
+        level: modeSpec.modeKey,
+        learningLevel: modeSpec.modeKey,
+        modeKey: modeSpec.modeKey,
+        studentCategory: modeSpec.category,
+        learningGroup: modeSpec.category.toUpperCase(),
+        practiceLevel: modeSpec.practiceLevel,
+        iteration: iteration || 1,
+        sessionId,
+        challengeId: challengeMetadata?.id,
+        challengeObjective: challengeMetadata?.objective,
+        challengeDescription: challengeMetadata?.description,
+        starterCode: challengeMetadata?.starterCode,
+        referenceSolution: challengeMetadata?.referenceSolution,
+        constraints: challengeMetadata?.constraints,
+        activeFileName: defaultFile,
+        activeFilePath: activeFilePath || defaultFile,
+        // Never leak the previous tier's editor contents into a fresh generation request
+        activeFileContent: "",
+        projectFiles: projectFiles || [],
+    };
+
+    console.log("[DICTATOR FRONTEND] Sending API Request:", {
+        Language: payload.language,
+        Topic: payload.topic,
+        ChallengeId: payload.challengeId,
+        LearningGroup: payload.learningGroup,
+        PracticeLevel: payload.practiceLevel,
+        ModeKey: payload.modeKey,
+    });
+
+    const res = await fetch("/api/ai/dictator", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+        signal,
+    });
+
+    let data: any = null;
+    try {
+        data = await res.json();
+    } catch {
+        data = null;
+    }
+
+    if (!res.ok || !data || data.success === false) {
+        const message =
+            data?.message ||
+            `Failed to generate Dictator plan for ${modeSpec.categoryLabel} ${modeSpec.levelLabel} (HTTP ${res.status}).`;
+        throw new Error(message);
+    }
+
+    const rawSteps = data?.steps || data?.data?.steps || [];
+    const reqs = data?.requirements || data?.data?.requirements || [];
+    const primaryFile = data?.primaryFile || data?.data?.primaryFile || defaultFile;
+    const files = data?.files || data?.data?.files || [];
+
+    // Guard against stale or mismatched difficulty/level responses from backend
+    const returnedMode = resolveDictatorMode({
+        studentCategory: data?.studentCategory || data?.data?.studentCategory,
+        learningGroup: data?.learningGroup || data?.data?.learningGroup,
+        practiceLevel: data?.practiceLevelNumber || data?.practiceLevel || data?.data?.practiceLevel,
+        modeKey: data?.modeKey || data?.data?.modeKey,
+    });
+    if (returnedMode.modeKey !== modeSpec.modeKey && !challengeMetadata?.id) {
+        throw new Error(
+            `Backend returned mismatched mode (${returnedMode.modeKey}) instead of requested ${modeSpec.modeKey}.`
+        );
+    }
+
+    if (!Array.isArray(rawSteps) || rawSteps.length === 0) {
+        throw new Error(
+            `No teaching steps were returned for ${modeSpec.categoryLabel} ${modeSpec.levelLabel}.`
+        );
+    }
+
+    const steps: DictatorStep[] = rawSteps.map((s: any, idx: number) => ({
+        step: s.step || idx + 1,
+        title: s.title || `Step ${idx + 1}`,
+        concept: s.concept || "Programming Step",
+        instruction: s.instruction || "Follow the step instructions.",
+        explanation: s.explanation || "",
+        why: s.why || "",
+        example: s.example || "",
+        code: s.code || "",
+        stepCode: s.stepCode || s.code || "",
+        hint: s.hint || "",
+        speech: s.speech || s.instruction || "",
+        expected: s.expected || "",
+        type: s.type || "statement",
+    }));
+
+    return {
+        steps,
+        requirements: Array.isArray(reqs) && reqs.length > 0 ? reqs : [
             "Program structure & headers",
             "Data declarations",
             "Core algorithm & logic",
             "Output formatting"
-        ];
-    return {
-        steps: fallbackSteps,
-        requirements: challengeReqs,
-        primaryFile: activeFileName || (language.toLowerCase() === "java" ? "Main.java" : language.toLowerCase() === "c" ? "main.c" : (language.toLowerCase() === "cpp" || language.toLowerCase() === "c++") ? "main.cpp" : "main.py"),
-        files: [],
+        ],
+        primaryFile,
+        files,
+        modeKey: modeSpec.modeKey,
+        studentCategory: modeSpec.category.toUpperCase(),
+        learningGroup: modeSpec.category.toUpperCase(),
+        practiceLevel: `LEVEL ${modeSpec.practiceLevel}`,
+        practiceLevelNumber: modeSpec.practiceLevel,
+        programId:
+            data?.programId ||
+            data?.data?.programId ||
+            buildDictatorProgramId(language, project, modeSpec.category, modeSpec.practiceLevel),
+        provider: data?.provider || data?.data?.provider || "unknown",
+        model: data?.model || data?.data?.model,
     };
 }

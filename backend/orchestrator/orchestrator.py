@@ -571,50 +571,66 @@ Rules:
         challenge_objective: str = "",
         challenge_description: str = "",
     ):
+        from prompts.dictator import normalize_category_and_level
         norm_lang = (language or "java").lower().strip()
-        if norm_lang == "java":
-            clean_proj = (project or "Application").strip()
-            cat = (student_category or level or "beginner").lower().strip()
-            sub = str(practice_level or "1").strip()
-            program_id = f"JAVA_{clean_proj.upper().replace(' ', '_')}_{cat.upper()}_{sub}"
+        norm_cat, norm_sub = normalize_category_and_level(
+            student_category=student_category,
+            practice_level=practice_level,
+            level=level,
+            iteration=iteration,
+            allow_iteration_rotation=False,
+        )
+        mode_key = f"{norm_cat}_l{norm_sub}"
 
-            print()
-            print("========== JAVA DICTATOR ENGINE ==========")
-            print("Language      :", language)
-            print("Topic         :", project)
-            print("Challenge ID  :", challenge_id)
-            print("Learning Group:", cat.upper())
-            print("Practice Level:", sub)
-            print("Program ID    :", program_id)
-            print("Target File   :", active_file_name or "Main.java")
-            parsed = build_fallback_dictator_plan(
-                language=language,
-                project=project,
-                level=level,
-                student_category=student_category,
-                practice_level=practice_level,
-                iteration=iteration,
-                reference_solution=reference_solution,
-                starter_code=starter_code,
-                challenge_objective=challenge_objective,
-                challenge_description=challenge_description,
-                challenge_id=challenge_id,
-            )
-            return {
-                "intent": "dictate",
-                "programId": program_id,
-                "program_id": program_id,
-                "language": parsed.get("language", "Java"),
-                "project": parsed.get("project", project),
-                "studentCategory": parsed.get("studentCategory", cat.upper()),
-                "learningGroup": cat.upper(),
-                "practiceLevel": f"LEVEL {sub}",
-                "primaryFile": parsed.get("primaryFile", "Main.java"),
-                "files": parsed.get("files", []),
-                "requirements": parsed.get("requirements", []),
-                "totalSteps": parsed.get("totalSteps", len(parsed.get("steps", []))),
-                "steps": parsed.get("steps", []),
-            }
+        if norm_lang == "java":
+            from prompts.java_catalog import is_specialized_java_topic
+            clean_proj = (project or "Application").strip()
+            program_id = f"JAVA_{clean_proj.upper().replace(' ', '_')}_{norm_cat.upper()}_{norm_sub}"
+
+            # Use verified Java catalog only for genuinely specialized 9-mode topics or challenges.
+            # Other topics (e.g., queue, sorting, binary search, hashmap, recursion) go to Gemini AI below.
+            if (reference_solution and reference_solution.strip()) or is_specialized_java_topic(clean_proj):
+                print()
+                print("========== JAVA DICTATOR ENGINE ==========")
+                print("Language      :", language)
+                print("Topic         :", project)
+                print("Challenge ID  :", challenge_id)
+                print("Learning Group:", norm_cat.upper())
+                print("Practice Level:", norm_sub)
+                print("Mode Key      :", mode_key)
+                print("Program ID    :", program_id)
+                print("Target File   :", active_file_name or "Main.java")
+                parsed = build_fallback_dictator_plan(
+                    language=language,
+                    project=project,
+                    level=mode_key,
+                    student_category=norm_cat,
+                    practice_level=norm_sub,
+                    iteration=iteration,
+                    reference_solution=reference_solution,
+                    starter_code=starter_code,
+                    challenge_objective=challenge_objective,
+                    challenge_description=challenge_description,
+                    challenge_id=challenge_id,
+                )
+                return {
+                    "intent": "dictate",
+                    "provider": "java_catalog",
+                    "programId": program_id,
+                    "program_id": program_id,
+                    "language": parsed.get("language", "Java"),
+                    "project": parsed.get("project", project),
+                    "studentCategory": norm_cat.upper(),
+                    "learningGroup": norm_cat.upper(),
+                    "practiceLevel": f"LEVEL {norm_sub}",
+                    "practiceLevelNumber": norm_sub,
+                    "modeKey": mode_key,
+                    "primaryFile": parsed.get("primaryFile", "Main.java"),
+                    "files": parsed.get("files", []),
+                    "requirements": parsed.get("requirements", []),
+                    "totalSteps": parsed.get("totalSteps", len(parsed.get("steps", []))),
+                    "steps": parsed.get("steps", []),
+                }
 
         elif norm_lang in ["python", "py", "python3"]:
             clean_proj = (project or "Application").strip()
@@ -842,24 +858,31 @@ Rules:
                     print("Repair loop exhausted. Falling back to verified structured Dictator plan...")
                     parsed = None
 
+        used_fallback = False
         if not parsed or not isinstance(parsed, dict) or not parsed.get("steps"):
             print("Using fallback structured Dictator plan...")
+            used_fallback = True
             fallback = build_fallback_dictator_plan(
                 language=language,
                 project=project,
-                level=level,
-                student_category=student_category,
-                practice_level=practice_level,
+                level=mode_key,
+                student_category=norm_cat,
+                practice_level=norm_sub,
                 iteration=iteration,
             )
             parsed = fallback
 
         return {
             "intent": "dictate",
+            "provider": "catalog_fallback" if used_fallback else "gemini",
+            "programId": f"{norm_lang.upper()}_{(project or 'PROGRAM').upper().replace(' ', '_')}_{norm_cat.upper()}_{norm_sub}",
             "language": parsed.get("language", language),
             "project": parsed.get("project", project),
-            "studentCategory": parsed.get("studentCategory", (student_category or level).upper()),
-            "practiceLevel": parsed.get("practiceLevel", f"LEVEL {practice_level or '1'}"),
+            "studentCategory": norm_cat.upper(),
+            "learningGroup": norm_cat.upper(),
+            "practiceLevel": f"LEVEL {norm_sub}",
+            "practiceLevelNumber": norm_sub,
+            "modeKey": mode_key,
             "primaryFile": parsed.get("primaryFile", active_file_name or "Main.java"),
             "files": parsed.get("files", []),
             "requirements": parsed.get("requirements", []),
