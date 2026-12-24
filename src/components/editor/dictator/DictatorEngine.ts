@@ -962,7 +962,16 @@ export function validateCompleteProgram(
 ): { valid: boolean; message: string; speech?: string; dictatorMessage?: DictatorMessage } {
     const normLang = normalizeLanguage(language);
     const task = classifyProjectTask(project);
-    const trimmed = studentCode.trim();
+    const trimmed = (studentCode || "").trim();
+
+    // 0. Reject empty editor immediately
+    if (!trimmed) {
+        return {
+            valid: false,
+            message: "❌ Cannot finish program: The editor is empty. Complete all teaching units before clicking Finish & Verify.",
+            speech: "Cannot finish program. The editor is empty.",
+        };
+    }
 
     // 1. Bracket Balance must be 100% closed and valid
     const bracketCheck = checkBracketBalance(studentCode, false, normLang);
@@ -982,6 +991,20 @@ export function validateCompleteProgram(
             message: semanticCheck.result.message,
             speech: semanticCheck.result.speech,
         };
+    }
+
+    // 2b. Ensure the final teaching unit's tokens are actually present in order
+    if (units && units.length > 0) {
+        const finalExpectedTokens = lexCode(units[units.length - 1].fullAccumulatedCode, normLang);
+        const studentTokens = lexCode(studentCode, normLang);
+        if (finalExpectedTokens.length > 0 && studentTokens.length < finalExpectedTokens.length) {
+            const nextMissing = finalExpectedTokens[studentTokens.length]?.value || units[units.length - 1].expectedToken;
+            return {
+                valid: false,
+                message: `❌ Program is incomplete (${studentTokens.length}/${finalExpectedTokens.length} tokens). Next expected code: '${nextMissing}'.`,
+                speech: `Program is incomplete. Next expected token is ${nextMissing}.`,
+            };
+        }
     }
 
     // 3. Task-specific required logic existence check
