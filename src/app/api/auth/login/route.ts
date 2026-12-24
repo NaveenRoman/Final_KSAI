@@ -2,6 +2,13 @@ import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { parseSessionToken } from "@/lib/auth-cookie";
+import { isDemoAccountDisabled } from "@/lib/demo-accounts";
+import {
+  checkLoginRateLimit,
+  clearLoginFailures,
+  extractClientIp,
+  recordLoginFailure,
+} from "@/lib/auth-rate-limit";
 import bcrypt from "bcryptjs";
 
 export async function POST(req: Request) {
@@ -18,6 +25,21 @@ export async function POST(req: Request) {
     }
 
     const cleanEmail = email.toLowerCase().trim();
+    const clientIp = extractClientIp(req);
+
+    // Enforce sliding-window login rate limiting before hitting password verification
+    const rateLimit = checkLoginRateLimit(clientIp, cleanEmail);
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Too many failed login attempts. Please try again in ${rateLimit.retryAfterSeconds} seconds.`,
+        },
+        {
+          status: 429,
+          headers: { "Retry-After": String(rateLimit.retryAfterSeconds) },
+        }
+      );
+    }
 
     // Find user by email in local database
     const user = await db.user.findUnique({
@@ -25,14 +47,24 @@ export async function POST(req: Request) {
     });
 
     if (!user) {
+      recordLoginFailure(clientIp, cleanEmail);
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
       );
     }
 
+    // Reject explicitly disabled demo accounts (without affecting normal users)
+    if (isDemoAccountDisabled(user)) {
+      return NextResponse.json(
+        { error: "This demo account is currently disabled. Contact the test operator." },
+        { status: 403 }
+      );
+    }
+
     // OAuth/passwordless accounts without a set password must recover via verified email OTP
     if (!user.passwordHash) {
+      recordLoginFailure(clientIp, cleanEmail);
       return NextResponse.json(
         {
           error:
@@ -46,11 +78,14 @@ export async function POST(req: Request) {
     const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
 
     if (!isPasswordValid) {
+      recordLoginFailure(clientIp, cleanEmail);
       return NextResponse.json(
         { error: "Invalid email or password." },
         { status: 401 }
       );
     }
+
+    clearLoginFailures(clientIp, cleanEmail);
 
     // Purge any existing/stale sessions for this user or the incoming cookie to prevent role leakage
     try {

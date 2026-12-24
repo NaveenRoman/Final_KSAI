@@ -68,3 +68,6 @@ node_modules/
 
 # Local database exports and backups
 backups/
+
+# One-time local demo credentials (never commit)
+demo-credentials*

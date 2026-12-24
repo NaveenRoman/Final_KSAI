@@ -1,0 +1,374 @@
+/**
+ * KnowledgeStream AI — Secure 5-User Demo Accounts Security & Isolation Test Suite
+ * Runs ONLY against an isolated temporary SQLite database (never touches prisma/dev.db or production).
+ * Run with: node --experimental-strip-types tests/auth/demo-accounts.test.mjs
+ */
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, "../..");
+const require = createRequire(import.meta.url);
+const bcrypt = require(path.join(root, "node_modules/bcryptjs"));
+const { PrismaClient } = require(path.join(root, "src/generated/client"));
+
+const {
+  DEMO_ACCOUNTS,
+  DEMO_PROVIDER_ACTIVE,
+  DEMO_PROVIDER_DISABLED,
+  generateDemoPassword,
+  isDemoAccountDisabled,
+  isDemoAccountEmail,
+} = await import(new URL("../../src/lib/demo-accounts.ts", import.meta.url).href);
+
+const {
+  MAX_LOGIN_FAILURES_PER_EMAIL,
+  MAX_LOGIN_FAILURES_PER_IP,
+  _resetLoginRateLimits,
+  checkLoginRateLimit,
+  clearLoginFailures,
+  recordLoginFailure,
+} = await import(new URL("../../src/lib/auth-rate-limit.ts", import.meta.url).href);
+
+const { normalizeUserRole } = await import(new URL("../../src/lib/roles.ts", import.meta.url).href);
+
+const cliPath = path.join(root, "scripts/manage-demo-accounts.mjs");
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ksai-demo-test-"));
+const tmpDbPath = path.join(tmpDir, "demo-isolated.db");
+const tmpDbUrl = `file:${tmpDbPath.replace(/\\/g, "/")}`;
+const envWithTmpDb = {
+  ...process.env,
+  DATABASE_URL: tmpDbUrl,
+  NODE_ENV: "test",
+  VERCEL_ENV: "",
+};
+
+let passed = 0;
+let failed = 0;
+
+async function test(name, fn) {
+  try {
+    await fn();
+    passed++;
+    console.log(`  PASS  ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  FAIL  ${name}`);
+    console.error(`        ${err.message}`);
+  }
+}
+
+function runCli(args, extraEnv = {}) {
+  return execFileSync(process.execPath, [cliPath, ...args], {
+    cwd: root,
+    env: { ...envWithTmpDb, ...extraEnv },
+    encoding: "utf8",
+    stdio: "pipe",
+  });
+}
+
+console.log("\n=== Secure 5-User Demo Account & Login Security Tests (Isolated Temp DB) ===");
+
+// Bootstrap schema in isolated temporary SQLite database
+execFileSync(
+  process.platform === "win32" ? "npx.cmd" : "npx",
+  ["prisma", "db", "push", "--skip-generate"],
+  { cwd: root, env: envWithTmpDb, stdio: "pipe", shell: process.platform === "win32" }
+);
+
+const prisma = new PrismaClient({ datasources: { db: { url: tmpDbUrl } } });
+
+try {
+  // Seed a simulated real student in a separate real college + a real SUPER_ADMIN account
+  const realCollege = await prisma.college.create({
+    data: { name: "Real Production University", code: "REAL-U", status: "ACTIVE" },
+  });
+  const realDept = await prisma.department.create({
+    data: { name: "Computer Science", code: "CSE", collegeId: realCollege.id },
+  });
+  const realAdminHash = await bcrypt.hash("AdminOnly!Strong#999", 10);
+  const realStudentHash = await bcrypt.hash("RealStudent!Pass#888", 10);
+
+  const realAdmin = await prisma.user.create({
+    data: {
+      name: "Production Admin",
+      email: "admin@real-university.example",
+      emailVerified: true,
+      passwordHash: realAdminHash,
+      role: "SUPER_ADMIN",
+      provider: "CREDENTIALS",
+      collegeId: realCollege.id,
+      departmentId: realDept.id,
+    },
+  });
+  const realStudent = await prisma.user.create({
+    data: {
+      name: "Real Student Private",
+      email: "alice@real-university.example",
+      emailVerified: true,
+      passwordHash: realStudentHash,
+      role: "Student",
+      provider: "CREDENTIALS",
+      collegeId: realCollege.id,
+      departmentId: realDept.id,
+    },
+  });
+  await prisma.activityLog.create({
+    data: {
+      userId: realStudent.id,
+      actionType: "PRIVATE_STUDY",
+      metadata: JSON.stringify({ secretNote: "CONFIDENTIAL_REAL_USER_DATA" }),
+    },
+  });
+
+  let createdCreds = [];
+
+  await test("Spec defines 5 reserved @example.test accounts with least-privilege roles and zero admins", () => {
+    assert.equal(DEMO_ACCOUNTS.length, 5);
+    assert.deepEqual(
+      DEMO_ACCOUNTS.map((a) => a.username),
+      ["ksai-demo-01", "ksai-demo-02", "ksai-demo-03", "ksai-demo-04", "ksai-demo-05"]
+    );
+    for (const a of DEMO_ACCOUNTS) {
+      assert.ok(a.email.endsWith("@example.test"), `${a.email} must use reserved @example.test`);
+      const norm = normalizeUserRole(a.role);
+      assert.notEqual(norm, "SUPER_ADMIN");
+      assert.notEqual(norm, "COLLEGE_ADMIN");
+      assert.notEqual(norm, "DEPARTMENT_ADMIN");
+    }
+    assert.equal(DEMO_ACCOUNTS[0].normalizedRole, "STUDENT");
+    assert.equal(DEMO_ACCOUNTS[1].normalizedRole, "STUDENT");
+    assert.equal(DEMO_ACCOUNTS[2].normalizedRole, "STUDENT");
+    assert.equal(DEMO_ACCOUNTS[3].normalizedRole, "FACULTY");
+    assert.equal(DEMO_ACCOUNTS[4].normalizedRole, "STUDENT");
+    assert.equal(isDemoAccountEmail("admin@real-university.example"), false);
+  });
+
+  await test("generateDemoPassword produces unique high-entropy passwords", () => {
+    const seen = new Set();
+    for (let i = 0; i < 20; i++) {
+      const p = generateDemoPassword(24);
+      assert.ok(p.length >= 24);
+      assert.ok(/[A-Z]/.test(p) && /[a-z]/.test(p) && /[0-9]/.test(p) && /[^A-Za-z0-9]/.test(p));
+      assert.ok(!seen.has(p));
+      seen.add(p);
+    }
+  });
+
+  await test("CLI create provisions 5 isolated demo users with distinct bcrypt-hashed passwords and no subscriptions", async () => {
+    const out = runCli(["create", "--json"]);
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.createdCount, 5);
+    assert.equal(parsed.skippedCount, 0);
+    createdCreds = parsed.credentials;
+    assert.equal(createdCreds.length, 5);
+
+    const pwSet = new Set(createdCreds.map((c) => c.password));
+    assert.equal(pwSet.size, 5, "Every demo account must have a unique password");
+
+    for (const c of createdCreds) {
+      const user = await prisma.user.findUnique({
+        where: { email: c.email },
+        include: { accounts: true, subscriptions: true },
+      });
+      assert.ok(user, `Missing user ${c.email}`);
+      assert.equal(user.emailVerified, true);
+      assert.equal(user.provider, DEMO_PROVIDER_ACTIVE);
+      assert.notEqual(user.passwordHash, c.password, "Plaintext password must NEVER be stored");
+      assert.ok(user.passwordHash.startsWith("$2"), "Password must be bcrypt-hashed");
+      assert.equal(await bcrypt.compare(c.password, user.passwordHash), true);
+      assert.equal(await bcrypt.compare("WrongPassword!123", user.passwordHash), false);
+      assert.equal(user.accounts.length, 1);
+      assert.equal(user.accounts[0].providerId, "credential");
+      assert.equal(user.accounts[0].password, user.passwordHash);
+      assert.equal(user.subscriptions.length, 0, "Demo accounts must NOT receive paid subscriptions");
+      assert.notEqual(user.collegeId, realCollege.id, "Demo accounts must be isolated from real college");
+    }
+  });
+
+  await test("CLI create is idempotent and does NOT reset existing demo passwords", async () => {
+    const before = await prisma.user.findMany({
+      where: { email: { in: DEMO_ACCOUNTS.map((a) => a.email) } },
+      select: { id: true, email: true, passwordHash: true },
+    });
+
+    const out = runCli(["create", "--json"]);
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.createdCount, 0);
+    assert.equal(parsed.skippedCount, 5);
+    assert.equal(parsed.credentials.length, 0);
+
+    const after = await prisma.user.findMany({
+      where: { email: { in: DEMO_ACCOUNTS.map((a) => a.email) } },
+      select: { id: true, email: true, passwordHash: true },
+    });
+    for (const b of before) {
+      const a = after.find((x) => x.email === b.email);
+      assert.equal(a.id, b.id);
+      assert.equal(a.passwordHash, b.passwordHash, `Password hash mutated for ${b.email}`);
+    }
+  });
+
+  await test("CLI status never leaks passwords or hashes", () => {
+    const out = runCli(["status"]);
+    for (const c of createdCreds) {
+      assert.ok(!out.includes(c.password), "Status output leaked plaintext password!");
+    }
+    assert.ok(!out.includes("$2a$") && !out.includes("$2b$"), "Status output leaked bcrypt hash!");
+  });
+
+  await test("Cross-account isolation & Faculty scoping prevent seeing real users or admin access", async () => {
+    const demo1 = await prisma.user.findUnique({ where: { email: "ksai-demo-01@example.test" } });
+    const demo2 = await prisma.user.findUnique({ where: { email: "ksai-demo-02@example.test" } });
+    const demo4 = await prisma.user.findUnique({ where: { email: "ksai-demo-04@example.test" } });
+
+    assert.notEqual(demo1.id, demo2.id);
+    assert.equal(normalizeUserRole(demo1.role), "STUDENT");
+    assert.equal(normalizeUserRole(demo4.role), "FACULTY");
+    assert.notEqual(normalizeUserRole(demo4.role), "SUPER_ADMIN");
+
+    // Simulate exact faculty/route.ts cohort filter for ksai-demo-04
+    const visibleStudents = await prisma.user.findMany({
+      where: {
+        role: { in: ["STUDENT", "Student", "User"] },
+        departmentId: demo4.departmentId,
+      },
+      select: { email: true },
+    });
+    const visibleEmails = new Set(visibleStudents.map((s) => s.email));
+    assert.ok(visibleEmails.has("ksai-demo-01@example.test"));
+    assert.ok(visibleEmails.has("ksai-demo-05@example.test"));
+    assert.ok(!visibleEmails.has(realStudent.email), "Faculty demo account MUST NOT see real students!");
+    assert.ok(!visibleEmails.has(realAdmin.email));
+  });
+
+  await test("CLI disable/enable revokes sessions, marks disabled, and preserves password on re-enable", async () => {
+    const demo1 = await prisma.user.findUnique({ where: { email: "ksai-demo-01@example.test" } });
+    const origCred = createdCreds.find((c) => c.username === "ksai-demo-01");
+    await prisma.session.create({
+      data: {
+        userId: demo1.id,
+        token: "test-session-token-1234567890",
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+
+    runCli(["disable", "--account", "ksai-demo-01"]);
+    const disabledUser = await prisma.user.findUnique({
+      where: { id: demo1.id },
+      include: { sessions: true },
+    });
+    assert.equal(isDemoAccountDisabled(disabledUser), true);
+    assert.equal(disabledUser.sessions.length, 0, "Disable must revoke active sessions");
+
+    runCli(["enable", "--account", "ksai-demo-01"]);
+    const enabledUser = await prisma.user.findUnique({ where: { id: demo1.id } });
+    assert.equal(isDemoAccountDisabled(enabledUser), false);
+    assert.equal(await bcrypt.compare(origCred.password, enabledUser.passwordHash), true);
+  });
+
+  await test("CLI reset-password rotates password, revokes sessions, and rejects old password", async () => {
+    const demo2 = await prisma.user.findUnique({ where: { email: "ksai-demo-02@example.test" } });
+    const oldCred = createdCreds.find((c) => c.username === "ksai-demo-02");
+    await prisma.session.create({
+      data: {
+        userId: demo2.id,
+        token: "test-session-token-reset-987654",
+        expiresAt: new Date(Date.now() + 3600_000),
+      },
+    });
+
+    const out = runCli(["reset-password", "--account", "ksai-demo-02", "--json"]);
+    const parsed = JSON.parse(out);
+    assert.equal(parsed.rotatedCount, 1);
+    const newPassword = parsed.credentials[0].password;
+    assert.notEqual(newPassword, oldCred.password);
+
+    const updated = await prisma.user.findUnique({
+      where: { id: demo2.id },
+      include: { accounts: true, sessions: true },
+    });
+    assert.equal(updated.sessions.length, 0);
+    assert.equal(await bcrypt.compare(oldCred.password, updated.passwordHash), false);
+    assert.equal(await bcrypt.compare(newPassword, updated.passwordHash), true);
+    assert.equal(updated.accounts[0].password, updated.passwordHash);
+  });
+
+  await test("CLI refuses targeting real accounts or mutating production without explicit flag", () => {
+    assert.throws(() => runCli(["disable", "--account", "admin@real-university.example"]));
+    assert.throws(() => runCli(["delete", "--account", "ksai-demo-01"])); // missing --confirm-demo-only
+    assert.throws(() => runCli(["create"], { VERCEL_ENV: "production" }));
+  });
+
+  await test("Real production admin and student accounts remain completely untouched", async () => {
+    const checkAdmin = await prisma.user.findUnique({ where: { id: realAdmin.id } });
+    const checkStudent = await prisma.user.findUnique({ where: { id: realStudent.id } });
+    assert.equal(checkAdmin.passwordHash, realAdminHash);
+    assert.equal(checkAdmin.role, "SUPER_ADMIN");
+    assert.equal(checkStudent.passwordHash, realStudentHash);
+  });
+
+  await test("Login rate limiter blocks brute force per email/IP and clears on success", () => {
+    _resetLoginRateLimits();
+    const t0 = 1_000_000;
+    for (let i = 0; i < MAX_LOGIN_FAILURES_PER_EMAIL; i++) {
+      assert.equal(checkLoginRateLimit("203.0.113.10", "ksai-demo-01@example.test", t0).allowed, true);
+      recordLoginFailure("203.0.113.10", "ksai-demo-01@example.test", t0);
+    }
+    const blocked = checkLoginRateLimit("203.0.113.10", "ksai-demo-01@example.test", t0 + 1000);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.scope, "email");
+    assert.ok(blocked.retryAfterSeconds > 0);
+
+    // Different email from same IP still allowed until IP ceiling
+    assert.equal(checkLoginRateLimit("203.0.113.10", "ksai-demo-02@example.test", t0 + 1000).allowed, true);
+
+    // Clearing failures restores login
+    clearLoginFailures("203.0.113.10", "ksai-demo-01@example.test");
+    assert.equal(checkLoginRateLimit("203.0.113.10", "ksai-demo-01@example.test", t0 + 1000).allowed, true);
+
+    // IP ceiling enforcement
+    _resetLoginRateLimits();
+    for (let i = 0; i < MAX_LOGIN_FAILURES_PER_IP; i++) {
+      recordLoginFailure("198.51.100.5", `user-${i}@example.test`, t0);
+    }
+    const ipBlocked = checkLoginRateLimit("198.51.100.5", "fresh@example.test", t0 + 500);
+    assert.equal(ipBlocked.allowed, false);
+    assert.equal(ipBlocked.scope, "ip");
+  });
+
+  await test("Login route wires rate limiting and disabled-demo rejection without changing normal auth", () => {
+    const loginSrc = fs.readFileSync(path.join(root, "src/app/api/auth/login/route.ts"), "utf8");
+    assert.ok(loginSrc.includes("checkLoginRateLimit(clientIp, cleanEmail)"));
+    assert.ok(loginSrc.includes("status: 429"));
+    assert.ok(loginSrc.includes("Retry-After"));
+    assert.ok(loginSrc.includes("isDemoAccountDisabled(user)"));
+    assert.ok(loginSrc.includes("clearLoginFailures(clientIp, cleanEmail)"));
+    assert.ok(loginSrc.includes("auth.api.signInEmail"));
+  });
+
+  await test("CLI delete removes only demo accounts and keeps real accounts intact", async () => {
+    runCli(["delete", "--confirm-demo-only", "--all"]);
+    const remainingDemo = await prisma.user.count({
+      where: { email: { in: DEMO_ACCOUNTS.map((a) => a.email) } },
+    });
+    assert.equal(remainingDemo, 0);
+    const remainingReal = await prisma.user.count({
+      where: { email: { in: [realAdmin.email, realStudent.email] } },
+    });
+    assert.equal(remainingReal, 2);
+  });
+} finally {
+  await prisma.$disconnect();
+  try {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  } catch {}
+}
+
+console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);
+if (failed > 0) process.exit(1);
