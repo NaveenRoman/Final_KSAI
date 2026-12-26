@@ -16,9 +16,11 @@ const {
     DICTATOR_MODE_SPECS,
     buildDictatorGenerationPrompt,
     buildDictatorProgramId,
+    hasJavaImportAfterClassInSteps,
     normalizeAndValidateDictatorPlan,
     normalizeDictatorCategory,
     normalizeDictatorPracticeLevel,
+    normalizeJavaImportOrder,
     normalizeJavaSingleFilePublicTypes,
     parseDictatorAiJson,
     resolveDictatorMode,
@@ -416,6 +418,111 @@ await test("normalizeAndValidateDictatorPlan normalizes top-level public interfa
     assert.ok(files[0].content.startsWith("interface IQueue<T> {"));
     assert.ok(files[0].content.includes("public class Main {"));
     assert.ok(files[0].content.includes("public static class Node<T> {"));
+});
+
+// 12. Issue 3 — Java prompt enforces strict 6-part teaching order
+await test("Java prompt enforces strict import-before-class teaching order", () => {
+    const mode = resolveDictatorMode({ studentCategory: "beginner", practiceLevel: "1" });
+    const prompt = buildDictatorGenerationPrompt({
+        language: "java",
+        project: "Java Queue",
+        mode,
+        activeFileName: "Main.java",
+    });
+    assert.ok(prompt.includes("STRICT TEACHING ORDER"));
+    assert.ok(prompt.includes("ALL `import` statements MUST be placed in Step 1"));
+    assert.ok(prompt.includes("NEVER place an `import` after a top-level class declaration"));
+});
+
+// 13. Issue 3 — normalizeJavaImportOrder hoists stray imports above classes cleanly
+await test("normalizeJavaImportOrder hoists stray top-level imports and preserves comments/strings/package", () => {
+    const badJava = [
+        "package demo.app;",
+        "",
+        "public class Main {",
+        "    public static void main(String[] args) {",
+        '        String fake = "import java.fake.*;";',
+        "        // import java.commented.*;",
+        "        Queue<String> q = new LinkedList<>();",
+        "        System.out.println(q + fake);",
+        "    }",
+        "}",
+        "import java.util.*;",
+        "import static java.lang.System.out;",
+        "import java.util.*;",
+    ].join("\n");
+
+    const fixed = normalizeJavaImportOrder(badJava);
+    const pkgIdx = fixed.indexOf("package demo.app;");
+    const impUtilIdx = fixed.indexOf("import java.util.*;");
+    const impStaticIdx = fixed.indexOf("import static java.lang.System.out;");
+    const classIdx = fixed.indexOf("public class Main {");
+
+    assert.ok(pkgIdx >= 0 && pkgIdx < impUtilIdx, "package must come before imports");
+    assert.ok(impUtilIdx < classIdx, "import java.util.* must come before public class Main");
+    assert.ok(impStaticIdx < classIdx, "static import must come before public class Main");
+    assert.equal(fixed.split("import java.util.*;").length - 1, 1, "duplicate imports must be deduplicated");
+    assert.ok(fixed.includes('String fake = "import java.fake.*;";'), "string literal must be preserved");
+    assert.ok(fixed.includes("// import java.commented.*;"), "comment must be preserved");
+    assert.equal(normalizeJavaImportOrder(fixed), fixed, "normalizeJavaImportOrder must be idempotent");
+});
+
+// 14. Issue 3 — normalizeAndValidateDictatorPlan detects & fixes import-after-class step order
+await test("normalizeAndValidateDictatorPlan reorders steps when AI places import after class declaration", () => {
+    const mode = resolveDictatorMode({ studentCategory: "beginner", practiceLevel: "1" });
+    const badPlan = {
+        primaryFile: "Main.java",
+        steps: [
+            {
+                step: 1,
+                title: "Setup Main Class",
+                stepCode: "public class Main {\n    public static void main(String[] args) {\n",
+                code: "public class Main {\n    public static void main(String[] args) {\n",
+                expected: "public class Main {",
+            },
+            {
+                step: 2,
+                title: "Import Queue and Initialize",
+                stepCode: "import java.util.*;\n        Queue<String> q = new LinkedList<>();\n        q.add(\"A\");\n        System.out.println(q);\n    }\n}\n",
+                code: "public class Main {\n    public static void main(String[] args) {\nimport java.util.*;\n        Queue<String> q = new LinkedList<>();\n        q.add(\"A\");\n        System.out.println(q);\n    }\n}\n",
+                expected: "import java.util.*;",
+            },
+        ],
+    };
+
+    assert.equal(hasJavaImportAfterClassInSteps(badPlan.steps), true, "detector must catch import after class");
+
+    const res = normalizeAndValidateDictatorPlan(badPlan, mode, "java", "Java Queue");
+    assert.equal(res.valid, true, res.reason);
+    assert.equal(hasJavaImportAfterClassInSteps(res.plan.steps), false, "normalized steps must have zero imports after class");
+
+    const finalCode = res.plan.steps[res.plan.steps.length - 1].code;
+    assert.ok(
+        finalCode.indexOf("import java.util.*;") < finalCode.indexOf("public class Main"),
+        "final code must place import before public class Main"
+    );
+    assert.ok(res.plan.steps[0].stepCode.includes("import java.util.*;"), "Step 1 must include import java.util.*");
+});
+
+// 15. Issues 1 & 2 — Static behavioral contract verification for Next validation, Finish & Verify, and session preservation
+await test("AIResultPanel, DictatorEngine, and DictatorPlanner enforce validation blocking and session preservation", () => {
+    const engineSrc = fs.readFileSync(path.join(root, "src/components/editor/dictator/DictatorEngine.ts"), "utf8");
+    assert.ok(engineSrc.includes("The editor is empty. Complete all teaching units before clicking Finish & Verify."), "validateCompleteProgram must reject empty editor");
+    assert.ok(engineSrc.includes("finalExpectedTokens.length"), "validateCompleteProgram must verify final unit tokens");
+
+    const plannerSrc = fs.readFileSync(path.join(root, "src/components/editor/dictator/DictatorPlanner.ts"), "utf8");
+    assert.ok(plannerSrc.includes("export class DictatorRequestError"), "Planner must export DictatorRequestError");
+    assert.ok(plannerSrc.includes("res.status === 429 ||"), "Planner must classify 429/502/503/504/timeouts as retryable");
+
+    const panelSrc = fs.readFileSync(path.join(root, "src/components/editor/AIResultPanel.tsx"), "utf8");
+    assert.ok(panelSrc.includes("if (!currentCode.trim())"), "nextDictatorStep must explicitly block empty editor");
+    assert.ok(panelSrc.includes("if (!validation.correct)"), "nextDictatorStep must block both error and incomplete/typing states");
+    assert.ok(!panelSrc.includes("if (!validation.correct && validation.status === \"error\")"), "old bypass check must be gone");
+    assert.ok(panelSrc.includes("Click 'Finish & Verify' to run final verification before completing."), "final Insert Step Code must require Finish & Verify");
+    assert.ok(panelSrc.includes("isMidSessionSwitch"), "startDictatorSession must preserve active session on mid-session switch");
+    assert.ok(panelSrc.includes("Could not switch mode — current session preserved"), "UI must show preserved-session retry banner on switch failure");
+    assert.ok(panelSrc.includes("dictatorSwitching && dictatorPendingModeKey === modeSpec.modeKey"), "duplicate switch clicks must be guarded");
+    assert.ok(panelSrc.includes("prevDictatorStep"), "Previous navigation must remain available");
 });
 
 console.log(`\nSummary: ${passed} passed, ${failed} failed\n`);

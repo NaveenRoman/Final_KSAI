@@ -125,6 +125,15 @@ export default function AIResultPanel() {
     const { activeTab, updateTabContent, tabs, openTab, setActiveTab } = useTabs();
 
     const [dictatorInput, setDictatorInput] = useState("");
+    const [dictatorSwitching, setDictatorSwitching] = useState(false);
+    const [dictatorPendingModeKey, setDictatorPendingModeKey] = useState("");
+    const [dictatorSwitchError, setDictatorSwitchError] = useState("");
+    const [dictatorRetryTarget, setDictatorRetryTarget] = useState<{
+        project: string;
+        cat: DictatorCategory;
+        pLevel: DictatorPracticeLevel;
+        modeKey: string;
+    } | null>(null);
     const dictatorAbortRef = useRef<AbortController | null>(null);
 
     // =========================
@@ -292,36 +301,56 @@ export default function AIResultPanel() {
         const modeSpec = getDictatorModeSpec(cat, pLevel);
         const targetLevel = levelOverride || modeSpec.modeKey;
 
-        // Abort any in-flight Dictator request from a previous selection
+        // Avoid duplicate generation requests for the exact same in-flight switch
+        if (dictatorSwitching && dictatorPendingModeKey === modeSpec.modeKey) {
+            return;
+        }
+
+        // Preserve active session & editor buffer when switching modes mid-session
+        const isMidSessionSwitch =
+            dictatorActive &&
+            dictatorUnits.length > 0 &&
+            project.trim().toLowerCase() === dictatorProject.trim().toLowerCase();
+
+        // Abort any previous in-flight Dictator request safely
         if (dictatorAbortRef.current) {
             dictatorAbortRef.current.abort();
         }
         const abortController = new AbortController();
         dictatorAbortRef.current = abortController;
 
-        // Keep single source of truth immediately aligned with requested selection
-        setDictatorCategory(cat);
-        setDictatorPracticeLevel(pLevel);
-
-        // Immediately clear stale state from any previous combination before fetching
-        setDictatorActive(false);
-        setDictatorPlan([]);
-        setDictatorRequirements([]);
-        setDictatorUnits([]);
-        setDictatorCurrentUnit(0);
-        setDictatorStep(0);
-        setDictatorTotalSteps(0);
-        setDictatorCompleted(false);
-        setDictatorValidationStatus("typing");
-        setDictatorTypedToken("");
-        setDictatorExpectedToken("");
-        setDictatorErrorExplanation("");
-        setDictatorFeedback("");
-        setCurrentDictatorMessage(null);
-        setDictatorActiveModeKey("");
-        setDictatorProgramId("");
-        setDictatorProvider("");
-        setDictatorError("");
+        if (isMidSessionSwitch) {
+            setDictatorSwitching(true);
+            setDictatorPendingModeKey(modeSpec.modeKey);
+            setDictatorSwitchError("");
+            setDictatorRetryTarget({ project, cat, pLevel, modeKey: modeSpec.modeKey });
+        } else {
+            // Fresh session start from setup screen
+            setDictatorCategory(cat);
+            setDictatorPracticeLevel(pLevel);
+            setDictatorActive(false);
+            setDictatorPlan([]);
+            setDictatorRequirements([]);
+            setDictatorUnits([]);
+            setDictatorCurrentUnit(0);
+            setDictatorStep(0);
+            setDictatorTotalSteps(0);
+            setDictatorCompleted(false);
+            setDictatorValidationStatus("typing");
+            setDictatorTypedToken("");
+            setDictatorExpectedToken("");
+            setDictatorErrorExplanation("");
+            setDictatorFeedback("");
+            setCurrentDictatorMessage(null);
+            setDictatorActiveModeKey("");
+            setDictatorProgramId("");
+            setDictatorProvider("");
+            setDictatorError("");
+            setDictatorSwitchError("");
+            setDictatorRetryTarget({ project, cat, pLevel, modeKey: modeSpec.modeKey });
+            setLoading(true);
+            setResult("");
+        }
 
         // Track repetition / iteration attempts per exact 9-mode key
         const attemptKey = `${currentLang}_${project.toLowerCase().trim()}_${modeSpec.modeKey}`;
@@ -329,15 +358,13 @@ export default function AIResultPanel() {
         setDictatorAttempts((prev) => ({ ...prev, [attemptKey]: currentAttempt }));
 
         setMode("dictator");
-        setLoading(true);
-        setResult("");
 
         // Cancel previous speech immediately
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
             window.speechSynthesis.cancel();
         }
 
-        // Generate brand new unique session ID
+        // Generate brand new unique session ID for stale-response protection
         const currentSession = incrementSessionId();
         latestDictatorSessionRef.current = currentSession;
 
@@ -415,18 +442,28 @@ export default function AIResultPanel() {
             );
 
             if (!units || units.length === 0) {
-                setDictatorActive(false);
-                setDictatorError(
-                    `No teaching units were generated for ${modeSpec.categoryLabel} ${modeSpec.levelLabel}. Please retry.`
-                );
+                const emptyMsg = `No teaching units were generated for ${modeSpec.categoryLabel} ${modeSpec.levelLabel}. Please retry.`;
+                if (isMidSessionSwitch) {
+                    setDictatorSwitchError(emptyMsg);
+                    setDictatorRetryTarget({ project, cat, pLevel, modeKey: modeSpec.modeKey });
+                } else {
+                    setDictatorActive(false);
+                    setDictatorError(emptyMsg);
+                }
                 return;
             }
 
+            // Atomic commit ONLY after the new mode has loaded and validated successfully
+            setDictatorCategory(cat);
+            setDictatorPracticeLevel(pLevel);
             setDictatorPlan(planRes.steps);
             setDictatorRequirements(planRes.requirements || []);
             setDictatorActiveModeKey(planRes.modeKey);
             setDictatorProgramId(planRes.programId);
             setDictatorProvider(planRes.provider || "");
+            setDictatorError("");
+            setDictatorSwitchError("");
+            setDictatorRetryTarget(null);
 
             // Handle multi-file projects if returned
             if (planRes && Array.isArray(planRes.files) && planRes.files.length > 0) {
@@ -471,7 +508,7 @@ export default function AIResultPanel() {
             setCurrentDictatorMessage(initialMsg);
             setMode("dictator");
 
-            // Reset tab content and editor buffer cleanly for the new combination
+            // Reset tab content and editor buffer cleanly ONLY after new mode succeeded
             if (targetTabId) {
                 updateTabContent(targetTabId, "");
                 if (editor && activeTab?.id === targetTabId) {
@@ -509,12 +546,23 @@ export default function AIResultPanel() {
             }
             console.error("Dictator startup error:", err);
             const errMsg = err instanceof Error ? err.message : String(err || "");
-            setDictatorActive(false);
-            setDictatorError(errMsg || "Failed to start Dictator session.");
-            setResult("");
+            const friendlyErr =
+                errMsg || `Unable to load ${modeSpec.categoryLabel} ${modeSpec.levelLabel}. Please retry.`;
+            if (isMidSessionSwitch) {
+                // Keep the existing active session, editor contents, progress, and badges intact
+                setDictatorSwitchError(friendlyErr);
+                setDictatorRetryTarget({ project, cat, pLevel, modeKey: modeSpec.modeKey });
+            } else {
+                setDictatorActive(false);
+                setDictatorError(friendlyErr);
+                setDictatorRetryTarget({ project, cat, pLevel, modeKey: modeSpec.modeKey });
+                setResult("");
+            }
         } finally {
             if (latestDictatorSessionRef.current === currentSession) {
                 setLoading(false);
+                setDictatorSwitching(false);
+                setDictatorPendingModeKey("");
             }
         }
     }
@@ -535,27 +583,31 @@ export default function AIResultPanel() {
         // Insert only the accumulated code up to current unit
         const targetCode = currentUnit.fullAccumulatedCode;
         updateTabContent(activeTab.id, targetCode);
+        if (editor) {
+            editor.setValue(targetCode);
+        }
 
-        // Advance to next unit
+        // Advance to next unit on guided insert, but ALWAYS require Finish & Verify for final completion
         const nextIdx = dictatorCurrentUnit + 1;
         if (nextIdx >= dictatorUnits.length) {
-            setDictatorCompleted(true);
-            setDictatorValidationStatus("completed");
-            const completeMsg = createDictatorMessage({
-                instruction: "The program is completed. Now run the code.",
-                explanation: `Excellent! All ${dictatorUnits.length} units for ${dictatorProject} in ${language.name} are finished and verified.\n\nThe program is completed. Now run the code.`,
-                expectedToken: "",
-                progress: `🎉 Program Complete!`,
+            setDictatorCompleted(false);
+            setDictatorValidationStatus("typing");
+            const readyToVerifyMsg = createDictatorMessage({
+                instruction: `Step ${dictatorUnits.length} code inserted. Click 'Finish & Verify' to run final verification before completing.`,
+                explanation: `Guided code for Step ${dictatorUnits.length} (${currentUnit.title}) has been inserted into ${activeTab.name}.\n\nReview the complete code and click 'Finish & Verify' to confirm everything passes.`,
+                expectedToken: currentUnit.expectedToken,
+                hint: currentUnit.hint,
+                progress: `Ready for final verification (${dictatorUnits.length}/${dictatorUnits.length})`,
                 stepNumber: dictatorUnits.length,
                 totalSteps: dictatorUnits.length,
-                isComplete: true,
-                speechText: "Excellent! The complete program has been written and checked. The program is completed. Now run the code.",
+                isComplete: false,
+                speechText: `Final step code inserted. Click Finish and Verify to check your complete program.`,
             });
-            setDictatorFeedback(completeMsg.explanation);
-            setCurrentDictatorMessage(completeMsg);
+            setDictatorFeedback(readyToVerifyMsg.explanation);
+            setCurrentDictatorMessage(readyToVerifyMsg);
             if (typeof window !== "undefined" && "speechSynthesis" in window) {
                 window.speechSynthesis.cancel();
-                const cleaned = cleanTextForSpeech(completeMsg.speechText);
+                const cleaned = cleanTextForSpeech(readyToVerifyMsg.speechText);
                 const speech = new SpeechSynthesisUtterance(cleaned);
                 speech.rate = 0.95;
                 window.speechSynthesis.speak(speech);
@@ -564,19 +616,20 @@ export default function AIResultPanel() {
             const nextUnit = dictatorUnits[nextIdx];
             const advanceMsg = createDictatorMessage({
                 instruction: `Next: ${nextUnit.title}.\n\n${nextUnit.instruction}`,
-                explanation: `Good. Step ${dictatorCurrentUnit + 1} complete.\n\nNow let's move to Step ${nextIdx + 1}: ${nextUnit.title}.\n\n${nextUnit.explanation || nextUnit.instruction}`,
+                explanation: `Step ${dictatorCurrentUnit + 1} code inserted.\n\nNow let's move to Step ${nextIdx + 1}: ${nextUnit.title}.\n\n${nextUnit.explanation || nextUnit.instruction}`,
                 expectedToken: nextUnit.expectedToken,
                 hint: nextUnit.hint,
-                progress: `✓ Step ${dictatorCurrentUnit + 1} complete`,
+                progress: `Step ${nextIdx + 1} of ${dictatorUnits.length}`,
                 stepNumber: nextIdx + 1,
                 totalSteps: dictatorUnits.length,
                 isComplete: false,
-                speechText: `Good! Now let's move to ${nextUnit.title}.`,
+                speechText: `Step ${dictatorCurrentUnit + 1} inserted. Now let's move to ${nextUnit.title}.`,
             });
             setDictatorCurrentUnit(nextIdx);
             setDictatorStep(nextIdx + 1);
             setDictatorExpectedToken(nextUnit.expectedToken);
-            setDictatorValidationStatus("correct");
+            setDictatorValidationStatus("typing");
+            setDictatorErrorExplanation("");
             setDictatorFeedback(advanceMsg.explanation);
             setCurrentDictatorMessage(advanceMsg);
             if (typeof window !== "undefined" && "speechSynthesis" in window) {
@@ -593,6 +646,29 @@ export default function AIResultPanel() {
         if (!dictatorUnits || dictatorUnits.length === 0) return;
         const currentCode = activeTab?.content || "";
         const currentLang = activeTab?.language || language?.id || "java";
+        const activeUnit = dictatorUnits[Math.min(dictatorCurrentUnit, dictatorUnits.length - 1)];
+
+        // Issue 1: Never allow advancing when the editor is empty
+        if (!currentCode.trim()) {
+            const emptyGuidance = `Your editor is empty. Write Step ${dictatorCurrentUnit + 1}: ${activeUnit.title} (starting with '${activeUnit.expectedToken}') or click 'Insert Step Code' before moving on.`;
+            const emptyMsg = createDictatorMessage({
+                instruction: emptyGuidance,
+                explanation: emptyGuidance,
+                expectedToken: activeUnit.expectedToken,
+                hint: activeUnit.hint,
+                progress: `Step ${dictatorCurrentUnit + 1} of ${dictatorUnits.length} — Code required`,
+                stepNumber: dictatorCurrentUnit + 1,
+                totalSteps: dictatorUnits.length,
+                isComplete: false,
+                error: emptyGuidance,
+                speechText: `Your editor is empty. Please complete Step ${dictatorCurrentUnit + 1} before moving to the next step.`,
+            });
+            setDictatorValidationStatus("typing");
+            setDictatorErrorExplanation(emptyGuidance);
+            setDictatorFeedback(emptyGuidance);
+            setCurrentDictatorMessage(emptyMsg);
+            return;
+        }
 
         const validation = validateStudentCode(
             currentCode,
@@ -602,12 +678,34 @@ export default function AIResultPanel() {
             dictatorProject
         );
 
-        if (!validation.correct && validation.status === "error") {
-            setDictatorValidationStatus("error");
-            setDictatorErrorExplanation(validation.message);
-            setDictatorFeedback(validation.message);
-            if (validation.dictatorMessage) {
-                setCurrentDictatorMessage(validation.dictatorMessage);
+        // Issue 1: Block Next on BOTH explicit errors AND incomplete/typing states
+        if (!validation.correct) {
+            if (validation.status === "error") {
+                setDictatorValidationStatus("error");
+                setDictatorErrorExplanation(validation.message);
+                setDictatorFeedback(validation.message);
+                if (validation.dictatorMessage) {
+                    setCurrentDictatorMessage(validation.dictatorMessage);
+                }
+            } else {
+                const nextExpected = validation.expectedToken || activeUnit.expectedToken;
+                const incompleteGuidance = `Step ${dictatorCurrentUnit + 1} is not complete yet. Continue typing — next expected code: '${nextExpected}' (or click 'Insert Step Code').`;
+                const incompleteMsg = createDictatorMessage({
+                    instruction: incompleteGuidance,
+                    explanation: validation.message || incompleteGuidance,
+                    expectedToken: nextExpected,
+                    hint: activeUnit.hint,
+                    progress: `Step ${dictatorCurrentUnit + 1} of ${dictatorUnits.length} — Incomplete`,
+                    stepNumber: dictatorCurrentUnit + 1,
+                    totalSteps: dictatorUnits.length,
+                    isComplete: false,
+                    error: incompleteGuidance,
+                    speechText: `Step ${dictatorCurrentUnit + 1} is incomplete. Next expected code is ${nextExpected}.`,
+                });
+                setDictatorValidationStatus("typing");
+                setDictatorErrorExplanation(incompleteGuidance);
+                setDictatorFeedback(incompleteGuidance);
+                setCurrentDictatorMessage(incompleteMsg);
             }
             return;
         }
@@ -714,6 +812,10 @@ export default function AIResultPanel() {
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
             window.speechSynthesis.cancel();
         }
+        setDictatorSwitching(false);
+        setDictatorPendingModeKey("");
+        setDictatorSwitchError("");
+        setDictatorRetryTarget(null);
         resetDictatorSession();
         setDictatorInput("");
     }
@@ -1567,12 +1669,30 @@ export default function AIResultPanel() {
                             </div>
 
                             {dictatorError && (
-                                <div className="rounded-xl border p-3.5 mb-4 bg-red-500/10 border-red-500/30 text-red-300 text-xs flex items-start gap-2">
-                                    <AlertCircle size={16} className="text-red-400 mt-0.5 flex-shrink-0" />
-                                    <div className="min-w-0">
-                                        <p className="font-semibold text-red-200">Unable to load selected mode</p>
-                                        <p className="mt-0.5 leading-relaxed">{dictatorError}</p>
+                                <div className="rounded-xl border p-3.5 mb-4 bg-red-500/10 border-red-500/30 text-red-300 text-xs flex items-start justify-between gap-3">
+                                    <div className="flex items-start gap-2 min-w-0">
+                                        <AlertCircle size={16} className="text-red-400 mt-0.5 flex-shrink-0" />
+                                        <div className="min-w-0">
+                                            <p className="font-semibold text-red-200">Unable to load selected mode</p>
+                                            <p className="mt-0.5 leading-relaxed">{dictatorError}</p>
+                                        </div>
                                     </div>
+                                    {dictatorRetryTarget && (
+                                        <button
+                                            type="button"
+                                            onClick={() =>
+                                                startDictatorSession(
+                                                    dictatorRetryTarget.project,
+                                                    dictatorRetryTarget.modeKey,
+                                                    dictatorRetryTarget.cat,
+                                                    dictatorRetryTarget.pLevel
+                                                )
+                                            }
+                                            className="flex-shrink-0 px-2.5 py-1 rounded-lg bg-red-500/20 hover:bg-red-500/30 border border-red-400/40 text-red-100 font-semibold transition"
+                                        >
+                                            Retry
+                                        </button>
+                                    )}
                                 </div>
                             )}
 
@@ -1659,56 +1779,113 @@ export default function AIResultPanel() {
                                 darkMode ? "bg-[#11131B] border-white/10" : "bg-white border-gray-200"
                             }`}>
                                 <div className="flex items-center gap-1">
-                                    {DICTATOR_CATEGORIES.map((cat) => (
-                                        <button
-                                            key={cat}
-                                            type="button"
-                                            onClick={() => {
-                                                if (typeof window !== "undefined" && "speechSynthesis" in window) {
-                                                    window.speechSynthesis.cancel();
-                                                }
-                                                if (cat === dictatorCategory && dictatorActiveModeKey === `${cat}_l${dictatorPracticeLevel}`) {
-                                                    return;
-                                                }
-                                                setDictatorCategory(cat);
-                                                startDictatorSession(dictatorProject, `${cat}_l${dictatorPracticeLevel}`, cat, dictatorPracticeLevel);
-                                            }}
-                                            className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition ${
-                                                dictatorCategory === cat
-                                                    ? "bg-purple-600 text-white shadow-sm"
-                                                    : darkMode ? "text-slate-400 hover:text-white" : "text-gray-600 hover:text-gray-900"
-                                            }`}
-                                        >
-                                            {cat}
-                                        </button>
-                                    ))}
+                                    {DICTATOR_CATEGORIES.map((cat) => {
+                                        const targetKey = `${cat}_l${dictatorPracticeLevel}`;
+                                        const isPending = dictatorSwitching && dictatorPendingModeKey === targetKey;
+                                        return (
+                                            <button
+                                                key={cat}
+                                                type="button"
+                                                disabled={isPending}
+                                                onClick={() => {
+                                                    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                                                        window.speechSynthesis.cancel();
+                                                    }
+                                                    if (cat === dictatorCategory && dictatorActiveModeKey === targetKey) {
+                                                        return;
+                                                    }
+                                                    startDictatorSession(dictatorProject, targetKey, cat, dictatorPracticeLevel);
+                                                }}
+                                                className={`px-2.5 py-1 rounded-lg text-xs font-bold capitalize transition ${
+                                                    dictatorCategory === cat
+                                                        ? "bg-purple-600 text-white shadow-sm"
+                                                        : darkMode ? "text-slate-400 hover:text-white" : "text-gray-600 hover:text-gray-900"
+                                                } ${isPending ? "opacity-60 cursor-wait" : ""}`}
+                                            >
+                                                {cat}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                                 <div className="flex items-center gap-1">
-                                    {DICTATOR_PRACTICE_LEVELS.map((lvl) => (
-                                        <button
-                                            key={lvl}
-                                            type="button"
-                                            onClick={() => {
-                                                if (typeof window !== "undefined" && "speechSynthesis" in window) {
-                                                    window.speechSynthesis.cancel();
-                                                }
-                                                if (lvl === dictatorPracticeLevel && dictatorActiveModeKey === `${dictatorCategory}_l${lvl}`) {
-                                                    return;
-                                                }
-                                                setDictatorPracticeLevel(lvl);
-                                                startDictatorSession(dictatorProject, `${dictatorCategory}_l${lvl}`, dictatorCategory, lvl);
-                                            }}
-                                            className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
-                                                dictatorPracticeLevel === lvl
-                                                    ? "bg-pink-600 text-white shadow-sm"
-                                                    : darkMode ? "text-slate-400 hover:text-white" : "text-gray-600 hover:text-gray-900"
-                                            }`}
-                                        >
-                                            Level {lvl}
-                                        </button>
-                                    ))}
+                                    {DICTATOR_PRACTICE_LEVELS.map((lvl) => {
+                                        const targetKey = `${dictatorCategory}_l${lvl}`;
+                                        const isPending = dictatorSwitching && dictatorPendingModeKey === targetKey;
+                                        return (
+                                            <button
+                                                key={lvl}
+                                                type="button"
+                                                disabled={isPending}
+                                                onClick={() => {
+                                                    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+                                                        window.speechSynthesis.cancel();
+                                                    }
+                                                    if (lvl === dictatorPracticeLevel && dictatorActiveModeKey === targetKey) {
+                                                        return;
+                                                    }
+                                                    startDictatorSession(dictatorProject, targetKey, dictatorCategory, lvl);
+                                                }}
+                                                className={`px-3 py-1 rounded-lg text-xs font-bold transition ${
+                                                    dictatorPracticeLevel === lvl
+                                                        ? "bg-pink-600 text-white shadow-sm"
+                                                        : darkMode ? "text-slate-400 hover:text-white" : "text-gray-600 hover:text-gray-900"
+                                                } ${isPending ? "opacity-60 cursor-wait" : ""}`}
+                                            >
+                                                Level {lvl}
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             </div>
+
+                            {/* Non-destructive mid-session switching status / retry banner */}
+                            {dictatorSwitching && (
+                                <div className="rounded-xl border p-3 mb-4 bg-cyan-500/10 border-cyan-500/30 text-cyan-200 text-xs flex items-center gap-2">
+                                    <Clock size={14} className="text-cyan-400 animate-pulse flex-shrink-0" />
+                                    <span>
+                                        Loading {dictatorPendingModeKey.replace("_l", " — Level ")}... Keeping your current session and editor code safe until it loads.
+                                    </span>
+                                </div>
+                            )}
+
+                            {!dictatorSwitching && dictatorSwitchError && (
+                                <div className="rounded-xl border p-3.5 mb-4 bg-amber-500/10 border-amber-500/30 text-amber-200 text-xs flex items-start justify-between gap-3">
+                                    <div className="flex items-start gap-2 min-w-0">
+                                        <AlertCircle size={16} className="text-amber-400 mt-0.5 flex-shrink-0" />
+                                        <div className="min-w-0">
+                                            <p className="font-semibold text-amber-100">
+                                                Could not switch mode — current session preserved
+                                            </p>
+                                            <p className="mt-0.5 leading-relaxed">{dictatorSwitchError}</p>
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 flex-shrink-0">
+                                        {dictatorRetryTarget && (
+                                            <button
+                                                type="button"
+                                                onClick={() =>
+                                                    startDictatorSession(
+                                                        dictatorRetryTarget.project,
+                                                        dictatorRetryTarget.modeKey,
+                                                        dictatorRetryTarget.cat,
+                                                        dictatorRetryTarget.pLevel
+                                                    )
+                                                }
+                                                className="px-2.5 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-100 font-semibold transition"
+                                            >
+                                                Retry
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setDictatorSwitchError("")}
+                                            className="px-2 py-1 rounded-lg border border-white/10 text-slate-300 hover:text-white transition"
+                                        >
+                                            Dismiss
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
 
                             {/* Progress Bar & Unit Counter */}
                             <div className="mb-5">
@@ -1807,7 +1984,9 @@ export default function AIResultPanel() {
                                         <AlertCircle size={20} className="text-red-400 mt-0.5 flex-shrink-0" />
                                         <div className="space-y-2">
                                             <p className="font-bold text-sm text-red-200">
-                                                ❌ Mistake Detected
+                                                {dictatorValidationStatus === "error"
+                                                    ? "❌ Mistake Detected"
+                                                    : "⚠️ Step Not Complete Yet"}
                                             </p>
                                             <p className="text-xs text-red-300 whitespace-pre-wrap leading-relaxed">
                                                 {currentDictatorMessage?.error ||
