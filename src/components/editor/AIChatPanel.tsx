@@ -226,7 +226,7 @@ useEffect(() => {
         {
           role: "assistant",
           content:
-            "⚠️ Codenthra AI could not process your question. Please try again.",
+            "⚠️ KnowledgeStream AI could not process your question. Please try again.",
         },
       ]);
 
@@ -276,7 +276,7 @@ useEffect(() => {
                 : "text-gray-900"
             }`}
           >
-            Codenthra AI Chat
+            KnowledgeStream AI Chat
           </span>
 
         </div>
@@ -336,7 +336,7 @@ useEffect(() => {
                     : "text-gray-700"
                 }`}
               >
-                👋 Welcome to Codenthra AI.
+                👋 Welcome to KnowledgeStream AI.
 
                 <br />
                 <br />
@@ -474,7 +474,7 @@ useEffect(() => {
             }
             onKeyDown={handleKeyDown}
             disabled={loading}
-            placeholder="Ask Codenthra AI..."
+            placeholder="Ask KnowledgeStream AI..."
             className={`flex-1 rounded-xl px-4 py-3 outline-none border transition ${
               darkMode
                 ? "bg-[#1A1D26] border-white/10 text-white placeholder:text-slate-400"

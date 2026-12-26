@@ -311,7 +311,7 @@ export default function MyCoursesPage() {
                     {/* Footer Action */}
                     <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
                       <span className="text-[9px] text-[var(--text-muted)] font-mono font-medium">
-                        Instructor: {c.instructor || "Codenthra AI"}
+                        Instructor: {c.instructor || "KnowledgeStream AI"}
                       </span>
 
                       <button

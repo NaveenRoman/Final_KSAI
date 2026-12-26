@@ -1084,7 +1084,7 @@ export default function AIResultPanel() {
                             ? "Codenthra AI Guide"
                             : mode === "error"
                             ? "Codenthra AI Error Fix"
-                            : "Codenthra AI Explanation"}
+                            : "KnowledgeStream AI Explanation"}
                     </span>
                 </div>
 
@@ -1153,7 +1153,7 @@ export default function AIResultPanel() {
                             <span>
                                 {mode === "dictator"
                                     ? `Creating progressive ${language.name} teaching plan...`
-                                    : "Codenthra AI is thinking..."}
+                                    : "KnowledgeStream AI is thinking..."}
                             </span>
                         </div>
                     )}
@@ -2265,12 +2265,12 @@ export default function AIResultPanel() {
                                             to get step-by-step debugging guidance for your code.
                                         </>
                                     ) : mode === "error" ? (
-                                        <>Codenthra AI will explain your current coding errors here.</>
+                                        <>KnowledgeStream AI will explain your current coding errors here.</>
                                     ) : (
                                         <>
                                             Click{" "}
                                             <span className="font-semibold">Explain</span>{" "}
-                                            to let Codenthra AI analyze your code.
+                                            to let KnowledgeStream AI analyze your code.
                                         </>
                                     )}
                                 </p>

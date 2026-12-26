@@ -307,8 +307,8 @@ export default function LeaderboardPage() {
             </button>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center bg-[var(--bg-card)] p-1 rounded-xl text-xs font-bold border border-[var(--border-subtle)]">
+          <div className="flex flex-wrap items-center gap-2.5 w-full lg:w-auto min-w-0">
+            <div className="flex items-center bg-[var(--bg-card)] p-1 rounded-xl text-xs font-bold border border-[var(--border-subtle)] shrink-0">
               <button
                 onClick={() => setWindowTime("weekly")}
                 className={`px-2.5 py-1 rounded-lg transition cursor-pointer ${
@@ -335,7 +335,7 @@ export default function LeaderboardPage() {
               </button>
             </div>
 
-            <div className="relative w-48">
+            <div className="relative flex-1 min-w-[140px] sm:flex-none sm:w-48">
               <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
               <input
                 type="text"
@@ -492,7 +492,7 @@ export default function LeaderboardPage() {
                           <div>
                             <div className="text-[8px] font-bold text-[var(--text-muted)] uppercase">Streak</div>
                             <div className="text-xs font-bold text-amber-400 flex items-center justify-end gap-0.5">
-                              <Flame size={12} className="fill-amber-400" /> {entry.streak && entry.streak > 0 ? entry.streak : 2}d
+                              <Flame size={12} className="fill-amber-400" /> {entry.streak ?? 0}d
                             </div>
                           </div>
                           <div>
@@ -522,7 +522,7 @@ export default function LeaderboardPage() {
 
               <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-500 text-white font-bold text-sm flex items-center justify-center shadow-md shadow-blue-500/20 shrink-0">
-                  #{currentUserEntry?.rank || 1}
+                  #{currentUserEntry?.rank ?? "—"}
                 </div>
                 <div className="min-w-0">
                   <h4 className="text-sm font-bold text-[var(--text-primary)] truncate">{user?.name || "Student"}</h4>
@@ -533,12 +533,12 @@ export default function LeaderboardPage() {
               <div className="grid grid-cols-2 gap-2 pt-1 border-t border-[var(--border-subtle)] text-xs">
                 <div className="p-2.5 bg-[var(--bg-secondary)] rounded-xl border border-[var(--border-subtle)]">
                   <div className="text-[9px] font-bold uppercase text-[var(--text-muted)]">TOTAL XP</div>
-                  <div className="text-sm font-bold text-cyan-400 font-mono mt-0.5">{currentUserEntry?.xp ?? 5} XP</div>
+                  <div className="text-sm font-bold text-cyan-400 font-mono mt-0.5">{currentUserEntry?.xp ?? 0} XP</div>
                 </div>
                 <div className="p-2.5 bg-[var(--bg-secondary)] rounded-xl border border-[var(--border-subtle)]">
                   <div className="text-[9px] font-bold uppercase text-[var(--text-muted)]">STREAK</div>
                   <div className="text-sm font-bold text-amber-400 flex items-center gap-1 mt-0.5">
-                    <Flame size={14} className="fill-amber-400" /> {currentUserEntry?.streak && currentUserEntry.streak > 0 ? currentUserEntry.streak : 2} Days
+                    <Flame size={14} className="fill-amber-400" /> {currentUserEntry?.streak ?? 0} {(currentUserEntry?.streak ?? 0) === 1 ? "Day" : "Days"}
                   </div>
                 </div>
               </div>
@@ -577,32 +577,32 @@ export default function LeaderboardPage() {
       </main>
 
       {/* STICKY BOTTOM FOOTER BAR */}
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 w-[92%] max-w-4xl z-30">
-        <div className="bg-[var(--bg-secondary)]/95 backdrop-blur-xl text-[var(--text-primary)] border border-blue-500/40 rounded-2xl px-5 py-3 shadow-2xl flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-500 text-white font-bold text-xs flex items-center justify-center shadow-xs">
-              #{currentUserEntry?.rank || 1}
+      <div className="fixed bottom-20 md:bottom-3 left-1/2 -translate-x-1/2 w-[92%] max-w-4xl z-30">
+        <div className="bg-[var(--bg-secondary)]/95 backdrop-blur-xl text-[var(--text-primary)] border border-blue-500/40 rounded-2xl px-4 sm:px-5 py-3 shadow-2xl flex items-center justify-between gap-3 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-blue-600 to-cyan-500 text-white font-bold text-xs flex items-center justify-center shadow-xs shrink-0">
+              #{currentUserEntry?.rank ?? "—"}
             </div>
-            <div>
-              <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+            <div className="min-w-0">
+              <div className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5 truncate">
                 <span>Your Real Standing</span>
-                <span className="text-[11px] font-bold text-cyan-400">({user?.name || "Student"})</span>
+                <span className="text-[11px] font-bold text-cyan-400 truncate">({user?.name || "Student"})</span>
               </div>
               <div className="text-[10px] text-emerald-400 font-medium">
-                🟢 100% Real Database Synced Data
+                100% Real Database Synced Data
               </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-5 ml-auto">
+          <div className="flex items-center gap-4 sm:gap-5 ml-auto shrink-0">
             <div className="text-right">
               <div className="text-[9px] text-[var(--text-muted)] uppercase font-bold">Your Real XP</div>
-              <div className="text-xs font-bold text-cyan-400 font-mono">{currentUserEntry?.xp ?? 5} XP</div>
+              <div className="text-xs font-bold text-cyan-400 font-mono">{currentUserEntry?.xp ?? 0} XP</div>
             </div>
             <div className="text-right">
               <div className="text-[9px] text-[var(--text-muted)] uppercase font-bold">Real Streak</div>
               <div className="text-xs font-bold text-amber-400 flex items-center justify-end gap-0.5">
-                <Flame size={13} className="fill-amber-400" /> {currentUserEntry?.streak && currentUserEntry.streak > 0 ? currentUserEntry.streak : 2}d
+                <Flame size={13} className="fill-amber-400" /> {currentUserEntry?.streak ?? 0}d
               </div>
             </div>
           </div>

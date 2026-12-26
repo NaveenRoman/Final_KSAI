@@ -146,8 +146,8 @@ function EditorLayout() {
       <div className="flex-1 flex flex-col h-full overflow-hidden min-w-0">
         <EditorNavbar />
 
-        {/* Mobile Workspace View Switcher Bar (only visible on screens < 768px) */}
-        <div className={`md:hidden flex items-center justify-between px-3 py-1.5 border-b text-xs font-bold shrink-0 ${
+        {/* Mobile/Tablet Workspace View Switcher Bar (visible on screens < 1024px) */}
+        <div className={`lg:hidden flex items-center justify-between px-3 py-1.5 border-b text-xs font-bold shrink-0 ${
           darkMode ? "bg-[#11131E] border-white/10" : "bg-slate-100 border-slate-200"
         }`}>
           <div className="flex items-center gap-1 w-full bg-black/20 dark:bg-white/5 p-1 rounded-xl">
@@ -191,13 +191,13 @@ function EditorLayout() {
         </div>
 
         <div className="flex flex-1 overflow-hidden min-h-0">
-          {/* File Tree Explorer (Full width on mobile when 'files' view active; pinned on desktop) */}
-          <div className={`${mobileView === "files" ? "flex flex-1 w-full" : "hidden"} md:flex md:w-auto shrink-0 overflow-hidden`}>
+          {/* File Tree Explorer (Full width on mobile/tablet when 'files' view active; pinned on lg+ desktop) */}
+          <div className={`${mobileView === "files" ? "flex flex-1 w-full" : "hidden"} lg:flex lg:w-auto shrink-0 overflow-hidden`}>
             <ExplorerSidebar />
           </div>
 
-          {/* Code Editor Workspace (Full width on mobile when 'editor' view active; flex-1 on desktop) */}
-          <div className={`${mobileView === "editor" ? "flex flex-1" : "hidden"} md:flex flex-col flex-1 overflow-hidden min-w-0`}>
+          {/* Code Editor Workspace (Full width on mobile/tablet when 'editor' view active; flex-1 on lg+ desktop) */}
+          <div className={`${mobileView === "editor" ? "flex flex-1" : "hidden"} lg:flex flex-col flex-1 overflow-hidden min-w-0`}>
             {/* Challenge Mode Navigation Header */}
             {isChallengeMode && <ChallengeHeaderBar />}
 
@@ -235,8 +235,8 @@ function EditorLayout() {
             <BottomDock />
           </div>
 
-          {/* Right AI Copilot & Explanation Panel (Full width on mobile when 'copilot' view active; 400px/440px on desktop) */}
-          <div className={`${mobileView === "copilot" ? "flex flex-1 w-full" : "hidden"} md:flex ${isChallengeMode ? "md:w-[440px]" : "md:w-[400px]"} min-h-0 flex-col overflow-hidden border-l shrink-0 transition-all ${
+          {/* Right AI Copilot & Explanation Panel (Full width on mobile/tablet when 'copilot' view active; docked on lg+ desktop) */}
+          <div className={`${mobileView === "copilot" ? "flex flex-1 w-full" : "hidden"} lg:flex ${isChallengeMode ? "lg:w-[380px] xl:w-[440px]" : "lg:w-[340px] xl:w-[390px]"} min-h-0 flex-col overflow-hidden border-l shrink-0 transition-all ${
             darkMode ? "bg-[#0D0F17] border-white/10" : "bg-white border-slate-200"
           }`}>
             {/* Right Panel Tab Controls */}
@@ -279,7 +279,7 @@ function EditorLayout() {
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                <MessageSquare size={14} /> Codenthra AI
+                <MessageSquare size={14} /> KnowledgeStream AI
               </button>
             </div>
 
