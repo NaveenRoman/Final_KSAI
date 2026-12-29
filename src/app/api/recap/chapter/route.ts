@@ -100,7 +100,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (existing) {
-      let savedMeta: Record<string, any> | null = null;
+      let savedMeta: Record<string, unknown> | null = null;
       try {
         const recapNote = await db.learningNote.findFirst({
           where: {

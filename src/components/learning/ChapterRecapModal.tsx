@@ -280,9 +280,9 @@ Provide:
       setIsAnswered(true);
 
       speakText(feedback);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn("AI chapter evaluation error:", err);
-      const isTimeout = err?.name === "AbortError";
+      const isTimeout = err instanceof Error && err.name === "AbortError";
       setEvalError(
         isTimeout
           ? "Evaluation timed out. Please retry — your answer is preserved."

@@ -26,6 +26,64 @@ interface RightAIPanelProps {
   isLight?: boolean;
 }
 
+type PanelMessage = {
+  id: string;
+  sender: "user" | "ai" | string;
+  text: string;
+  time: string;
+};
+
+const detectLanguageFromQuestion = (text: string): string => {
+  const q = text.toLowerCase();
+  if (/\bc\+\+\b|\bcpp\b|\bstd::|\bcout\b|\bcin\b|\bvector</.test(q)) return "C++";
+  if (/\bpython\b|\bdef\s+\w+|\bprint\(|\blist comprehension\b|\bpytest\b/.test(q)) return "Python";
+  if (/\bjava\b|\bsystem\.out\b|\bpublic class\b|\bspring boot\b|\bjvm\b/.test(q)) return "Java";
+  if (/\bin c\b|\bc program\b|\bc language\b|\bprintf\b|\bscanf\b|\bmalloc\b|\bpointer\b/.test(q)) return "C";
+  return "Java";
+};
+
+const dedupeMessages = (list: PanelMessage[]): PanelMessage[] => {
+  const seen = new Set<string>();
+  const out: PanelMessage[] = [];
+  for (const item of list) {
+    if (!item || !item.id || seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out.slice(-60);
+};
+
+const getStorageKey = (uid: string) => `ksai_right_ai_chat_v1_${uid}`;
+
+const renderMessageContent = (text: string) => {
+  const segments = text.split(/(```[\w+\-#]*\r?\n[\s\S]*?```)/g);
+  return segments.map((seg, idx) => {
+    const codeMatch = seg.match(/^```([\w+\-#]*)\r?\n([\s\S]*?)```$/);
+    if (codeMatch) {
+      const lang = codeMatch[1] || "code";
+      const codeBody = codeMatch[2].replace(/\s+$/, "");
+      return (
+        <div
+          key={`code-${idx}`}
+          className="my-1.5 rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[#0B1120] text-slate-100"
+        >
+          <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-cyan-300 bg-slate-900 border-b border-white/10">
+            {lang}
+          </div>
+          <pre className="p-2 overflow-x-auto text-[11px] font-mono leading-relaxed">
+            <code>{codeBody}</code>
+          </pre>
+        </div>
+      );
+    }
+    return (
+      <span key={`txt-${idx}`} className="whitespace-pre-wrap break-words">
+        {seg}
+      </span>
+    );
+  });
+};
+
 export function RightAIPanel(_props: RightAIPanelProps) {
   const [isOpen, setIsOpen] = useState(true);
 
@@ -88,64 +146,6 @@ export function RightAIPanel(_props: RightAIPanelProps) {
     time: "Just now",
   });
 
-  type PanelMessage = {
-    id: string;
-    sender: "user" | "ai" | string;
-    text: string;
-    time: string;
-  };
-
-  const detectLanguageFromQuestion = (text: string): string => {
-    const q = text.toLowerCase();
-    if (/\bc\+\+\b|\bcpp\b|\bstd::|\bcout\b|\bcin\b|\bvector</.test(q)) return "C++";
-    if (/\bpython\b|\bdef\s+\w+|\bprint\(|\blist comprehension\b|\bpytest\b/.test(q)) return "Python";
-    if (/\bjava\b|\bsystem\.out\b|\bpublic class\b|\bspring boot\b|\bjvm\b/.test(q)) return "Java";
-    if (/\bin c\b|\bc program\b|\bc language\b|\bprintf\b|\bscanf\b|\bmalloc\b|\bpointer\b/.test(q)) return "C";
-    return "Java";
-  };
-
-  const dedupeMessages = (list: PanelMessage[]): PanelMessage[] => {
-    const seen = new Set<string>();
-    const out: PanelMessage[] = [];
-    for (const item of list) {
-      if (!item || !item.id || seen.has(item.id)) continue;
-      seen.add(item.id);
-      out.push(item);
-    }
-    return out.slice(-60);
-  };
-
-  const getStorageKey = (uid: string) => `ksai_right_ai_chat_v1_${uid}`;
-
-  const renderMessageContent = (text: string) => {
-    const segments = text.split(/(```[\w+\-#]*\r?\n[\s\S]*?```)/g);
-    return segments.map((seg, idx) => {
-      const codeMatch = seg.match(/^```([\w+\-#]*)\r?\n([\s\S]*?)```$/);
-      if (codeMatch) {
-        const lang = codeMatch[1] || "code";
-        const codeBody = codeMatch[2].replace(/\s+$/, "");
-        return (
-          <div
-            key={`code-${idx}`}
-            className="my-1.5 rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[#0B1120] text-slate-100"
-          >
-            <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-cyan-300 bg-slate-900 border-b border-white/10">
-              {lang}
-            </div>
-            <pre className="p-2 overflow-x-auto text-[11px] font-mono leading-relaxed">
-              <code>{codeBody}</code>
-            </pre>
-          </div>
-        );
-      }
-      return (
-        <span key={`txt-${idx}`} className="whitespace-pre-wrap break-words">
-          {seg}
-        </span>
-      );
-    });
-  };
-
   const [messages, setMessages] = useState<PanelMessage[]>([createInitialMessage(firstName)]);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
@@ -153,6 +153,7 @@ export function RightAIPanel(_props: RightAIPanelProps) {
   const currentUserId = authUser?.id || "anonymous";
   const prevUserIdRef = useRef<string | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
+  const msgSeqRef = useRef<number>(0);
 
   useEffect(() => {
     const loadForUser = (uid: string): PanelMessage[] | null => {
@@ -232,7 +233,8 @@ export function RightAIPanel(_props: RightAIPanelProps) {
   const handleSend = async (userText: string) => {
     if (!userText.trim()) return;
 
-    const nowId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    msgSeqRef.current += 1;
+    const nowId = `msg-${msgSeqRef.current}-${userText.length}`;
     const userMsg: PanelMessage = {
       id: `u-${nowId}`,
       sender: "user",

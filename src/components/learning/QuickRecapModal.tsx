@@ -245,9 +245,9 @@ Provide:
       setStep("ANSWERED");
 
       speakText(`${feedback}. Have you understood this topic clearly?`);
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.warn("AI evaluation notice:", err);
-      const isTimeout = err?.name === "AbortError";
+      const isTimeout = err instanceof Error && err.name === "AbortError";
       setEvalError(
         isTimeout
           ? "Evaluation timed out. Please retry — your answer is preserved."
