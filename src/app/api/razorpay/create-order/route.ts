@@ -4,6 +4,7 @@ import Razorpay from "razorpay";
 import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { FREE_COURSE_TEST_MODE } from "@/lib/course-config";
+import { isActiveDemoQaUser } from "@/lib/demo-entitlement";
 
 export async function POST(req: Request) {
   try {
@@ -20,6 +21,16 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "Authentication required to initiate payment order." },
         { status: 401 }
+      );
+    }
+
+    if (await isActiveDemoQaUser(user.id)) {
+      return NextResponse.json(
+        {
+          error:
+            "Demo QA accounts already have free sandbox access and cannot initiate real payment orders.",
+        },
+        { status: 403 }
       );
     }
 

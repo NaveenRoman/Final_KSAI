@@ -104,6 +104,8 @@ export default function ExploreCoursesCatalogPage() {
   const [activeTab, setActiveTab] = useState("Explore Courses");
   const [courses, setCourses] = useState<CourseCatalogItem[]>([]);
   const [enrollments, setEnrollments] = useState<EnrollmentItem[]>([]);
+  const [hasAllCoursesAccess, setHasAllCoursesAccess] = useState(false);
+  const [isDemoQa, setIsDemoQa] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notifiedCourses, setNotifiedCourses] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -128,6 +130,8 @@ export default function ExploreCoursesCatalogPage() {
       if (enrollmentsData?.enrollments) {
         setEnrollments(enrollmentsData.enrollments);
       }
+      setHasAllCoursesAccess(Boolean(enrollmentsData?.allCoursesUnlocked));
+      setIsDemoQa(Boolean(enrollmentsData?.isDemoQa));
     } catch (err) {
       console.error("Failed to fetch data:", err);
       setError("Unable to load course catalog details.");
@@ -277,7 +281,8 @@ export default function ExploreCoursesCatalogPage() {
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
                 {courses.map((course) => {
-                  const isEnrolled = enrollments.some((e) => e.courseId === course.id);
+                  const isEnrolled =
+                    enrollments.some((e) => e.courseId === course.id) || hasAllCoursesAccess;
 
                   return (
                     <div
@@ -339,9 +344,15 @@ export default function ExploreCoursesCatalogPage() {
                         </div>
 
                         <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <span className="text-xs font-bold text-[var(--text-primary)] font-mono">
-                            ₹{basicMonthlyRate}/month
-                          </span>
+                          {isDemoQa ? (
+                            <span className="text-[11px] font-bold text-emerald-400 bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 rounded-full font-mono">
+                              QA Sandbox
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-[var(--text-primary)] font-mono">
+                              ₹{basicMonthlyRate}/month
+                            </span>
+                          )}
 
                           {isEnrolled ? (
                             <button

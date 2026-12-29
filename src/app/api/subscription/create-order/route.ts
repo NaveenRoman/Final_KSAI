@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import Razorpay from "razorpay";
 import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
+import { isActiveDemoQaUser } from "@/lib/demo-entitlement";
 import {
   AVAILABLE_SUBJECTS,
   calculateOrderSummary,
@@ -24,6 +25,16 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "Authentication required to initiate subscription order." },
         { status: 401 }
+      );
+    }
+
+    if (await isActiveDemoQaUser(user.id)) {
+      return NextResponse.json(
+        {
+          error:
+            "Demo QA accounts already have free sandbox access and cannot initiate real payment orders.",
+        },
+        { status: 403 }
       );
     }
 

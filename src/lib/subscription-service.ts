@@ -3,6 +3,7 @@ import { Prisma } from "@/generated/client";
 import { PlanTier, PlanDurationMonths, addCalendarMonths } from "./subscription-config";
 import { FREE_COURSE_TEST_MODE } from "@/lib/course-config";
 import { normalizeUserRole } from "@/lib/roles";
+import { isActiveDemoQaUserRecord } from "@/lib/demo-entitlement";
 
 export interface ActiveSubscriptionInfo {
   id: string;
@@ -78,6 +79,7 @@ export interface FeatureAccessResult {
   plan?: string | null;
   expiresAt?: Date | null;
   isAdmin?: boolean;
+  isDemoQa?: boolean;
 }
 
 /**
@@ -91,14 +93,26 @@ export async function checkFeatureAccess(
     return { hasAccess: false, reason: "UNAUTHENTICATED" };
   }
 
-  // 1. Admin bypass: Full platform access
+  // 1. Admin & isolated Demo QA bypass (no fake subscription rows)
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { id: true, role: true },
+    select: {
+      id: true,
+      role: true,
+      email: true,
+      provider: true,
+      emailVerified: true,
+      collegeId: true,
+      departmentId: true,
+    },
   });
 
   if (normalizeUserRole(user?.role) === "SUPER_ADMIN") {
     return { hasAccess: true, plan: "PRO", isAdmin: true };
+  }
+
+  if (await isActiveDemoQaUserRecord(user)) {
+    return { hasAccess: true, plan: "PRO", isDemoQa: true };
   }
 
   // 2. Resolve active subscription
@@ -143,6 +157,7 @@ export interface CourseAccessResult {
   daysRemaining?: number;
   expiresAt?: Date | null;
   isAdmin?: boolean;
+  isDemoQa?: boolean;
   isLegacyPaid?: boolean;
 }
 
@@ -175,14 +190,26 @@ export async function checkCourseAccess(
     return { hasAccess: false, reason: "UNAUTHENTICATED" };
   }
 
-  // 1. Admin bypass: Full platform access
+  // 1. Admin & isolated Demo QA bypass (no fake subscription/payment rows)
   const user = await db.user.findUnique({
     where: { id: userId },
-    select: { id: true, role: true },
+    select: {
+      id: true,
+      role: true,
+      email: true,
+      provider: true,
+      emailVerified: true,
+      collegeId: true,
+      departmentId: true,
+    },
   });
 
   if (normalizeUserRole(user?.role) === "SUPER_ADMIN") {
     return { hasAccess: true, plan: "PRO", isAdmin: true };
+  }
+
+  if (await isActiveDemoQaUserRecord(user)) {
+    return { hasAccess: true, plan: "PRO", daysRemaining: 9999, isDemoQa: true };
   }
 
   // 2. Free course test mode (server config)

@@ -36,9 +36,11 @@ export interface MobileNavigationDrawerProps {
   subscription?: {
     hasActiveSubscription?: boolean;
     plan?: "BASIC" | "PRO" | null;
+    isDemoQa?: boolean;
     subscription?: {
       daysRemaining?: number;
-      endDate?: string;
+      endDate?: string | null;
+      status?: string;
     } | null;
   } | null;
   isPro?: boolean;
@@ -177,6 +179,7 @@ export function MobileNavigationDrawer({
   const activeProfile = userProfile || localProfile;
   const activeSub = subscription !== undefined ? subscription : localSub;
   const userRole = activeProfile?.role ?? "Student";
+  const isDemoQaUser = Boolean(activeSub?.isDemoQa);
   const isProUser = isPro !== undefined ? isPro : activeSub?.plan === "PRO" || userRole === "Admin";
   const isBasicUser = activeSub?.plan === "BASIC";
 
@@ -294,7 +297,9 @@ export function MobileNavigationDrawer({
                     {activeProfile.name || "Student"}
                   </p>
                   <p className="text-[11px] text-[var(--text-muted)]">
-                    {isProUser
+                    {isDemoQaUser
+                      ? "QA Sandbox (Pro)"
+                      : isProUser
                       ? "Pro Plan"
                       : isBasicUser
                       ? `Basic (${activeSub?.subscription?.daysRemaining ?? 0}d left)`
