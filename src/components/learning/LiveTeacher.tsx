@@ -709,7 +709,9 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         }
 
         try {
-          window.speechSynthesis.cancel();
+          if (window.speechSynthesis.speaking || window.speechSynthesis.pending) {
+            window.speechSynthesis.cancel();
+          }
           const utterance = new SpeechSynthesisUtterance(cleanText);
           utterance.lang = "en-US";
           utterance.rate = Math.min(2, Math.max(0.5, speedRef.current || 1));

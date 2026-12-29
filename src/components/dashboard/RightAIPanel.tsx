@@ -112,6 +112,14 @@ export function RightAIPanel(_props: RightAIPanelProps) {
   const [timerActive, setTimerActive] = useState(false);
   const [customInputMins, setCustomInputMins] = useState("25");
   const chatBottomRef = useRef<HTMLDivElement>(null);
+  const chatInFlightRef = useRef(false);
+  const chatAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      chatAbortRef.current?.abort();
+    };
+  }, []);
 
   const setCustomMinutes = (mins: number) => {
     const validMins = Math.max(1, Math.min(360, mins || 1));
@@ -231,7 +239,11 @@ export function RightAIPanel(_props: RightAIPanelProps) {
   }, [timerActive]);
 
   const handleSend = async (userText: string) => {
-    if (!userText.trim()) return;
+    if (!userText.trim() || chatInFlightRef.current) return;
+    chatInFlightRef.current = true;
+    chatAbortRef.current?.abort();
+    const controller = new AbortController();
+    chatAbortRef.current = controller;
 
     msgSeqRef.current += 1;
     const nowId = `msg-${msgSeqRef.current}-${userText.length}`;
@@ -260,6 +272,7 @@ export function RightAIPanel(_props: RightAIPanelProps) {
       const res = await fetch("/api/ai/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           question: userText,
           message: userText,
@@ -295,6 +308,7 @@ export function RightAIPanel(_props: RightAIPanelProps) {
         throw new Error(`Server error ${res.status}`);
       }
     } catch {
+      if (controller.signal.aborted) return;
       setMessages((prev) =>
         dedupeMessages([
           ...prev,
@@ -307,6 +321,7 @@ export function RightAIPanel(_props: RightAIPanelProps) {
         ])
       );
     } finally {
+      chatInFlightRef.current = false;
       setIsTyping(false);
     }
   };

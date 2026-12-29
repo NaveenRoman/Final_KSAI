@@ -43,13 +43,14 @@ const HIGHLIGHTS = [
   { text: "Secure Authentication", icon: ShieldCheck, color: "#60A5FA" },
 ];
 
-function CoreSphere() {
+function CoreSphere({ paused }: { paused: boolean }) {
   const meshRef = useRef<THREE.Mesh>(null);
   const outerRef = useRef<THREE.Mesh>(null);
   const ring1Ref = useRef<THREE.Mesh>(null);
   const ring2Ref = useRef<THREE.Mesh>(null);
 
   useFrame((_, delta) => {
+    if (paused || (typeof document !== "undefined" && document.hidden)) return;
     if (meshRef.current) {
       meshRef.current.rotation.y += delta * 0.5;
       meshRef.current.rotation.x += delta * 0.2;
@@ -113,14 +114,19 @@ function OrbitingBadgeItem({
   tech,
   index,
   total,
+  paused,
 }: {
   tech: (typeof AUTH_TECH_STACK)[number];
   index: number;
   total: number;
+  paused: boolean;
 }) {
   const itemRef = useRef<THREE.Group>(null);
   const badgeElRef = useRef<HTMLDivElement>(null);
   const worldPos = useRef(new THREE.Vector3());
+  const lastUpdateRef = useRef<number>(0);
+  const lastOpacityRef = useRef<number>(-1);
+  const lastScaleRef = useRef<number>(-1);
 
   const angle = (index / total) * Math.PI * 2;
   const radius = 3.55;
@@ -128,24 +134,38 @@ function OrbitingBadgeItem({
   const x = Math.cos(angle) * radius;
   const z = Math.sin(angle) * radius;
 
-  useFrame(() => {
+  useFrame(({ clock }) => {
     if (!itemRef.current || !badgeElRef.current) return;
+    if (typeof document !== "undefined" && document.hidden) return;
+    const elapsed = clock.elapsedTime;
+    // Throttle depth DOM updates to ~8 Hz (or initial paint) to avoid 60 Hz style recalc churn
+    if (lastOpacityRef.current !== -1 && (paused || elapsed - lastUpdateRef.current < 0.125)) {
+      return;
+    }
+    lastUpdateRef.current = elapsed;
+
     itemRef.current.getWorldPosition(worldPos.current);
-    // Normalize depth across [-radius, +radius] so rear badges smoothly recede behind the sphere
     const depthNorm = THREE.MathUtils.clamp((worldPos.current.z + radius) / (radius * 2), 0, 1);
-    const scale = 0.72 + depthNorm * 0.28;
-    const opacity = 0.26 + depthNorm * 0.74;
-    badgeElRef.current.style.opacity = opacity.toFixed(2);
-    badgeElRef.current.style.transform = `scale(${scale.toFixed(2)})`;
+    const scale = Math.round((0.72 + depthNorm * 0.28) * 50) / 50;
+    const opacity = Math.round((0.26 + depthNorm * 0.74) * 50) / 50;
+
+    if (Math.abs(opacity - lastOpacityRef.current) >= 0.02) {
+      lastOpacityRef.current = opacity;
+      badgeElRef.current.style.opacity = opacity.toFixed(2);
+    }
+    if (Math.abs(scale - lastScaleRef.current) >= 0.02) {
+      lastScaleRef.current = scale;
+      badgeElRef.current.style.transform = `scale(${scale.toFixed(2)})`;
+    }
   });
 
   return (
     <group ref={itemRef} position={[x, height, z]}>
-      <Float speed={1.8} rotationIntensity={0.1} floatIntensity={0.28}>
+      <Float speed={paused ? 0 : 1.5} rotationIntensity={paused ? 0 : 0.08} floatIntensity={paused ? 0 : 0.22}>
         <Html center distanceFactor={8.2} zIndexRange={[20, 0]}>
           <div
             ref={badgeElRef}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0F19]/92 backdrop-blur-xl border text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-xl select-none transition-opacity duration-150 will-change-transform"
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0F19]/92 backdrop-blur-md border text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-xl select-none"
             style={{
               boxShadow: `0 0 14px ${tech.color}28, inset 0 1px 0 rgba(255,255,255,0.08)`,
               borderColor: `${tech.color}50`,
@@ -160,10 +180,11 @@ function OrbitingBadgeItem({
   );
 }
 
-function OrbitingBadges() {
+function OrbitingBadges({ paused }: { paused: boolean }) {
   const groupRef = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
+    if (paused || (typeof document !== "undefined" && document.hidden)) return;
     if (groupRef.current) {
       groupRef.current.rotation.y += delta * 0.22;
     }
@@ -177,6 +198,7 @@ function OrbitingBadges() {
           tech={tech}
           index={index}
           total={AUTH_TECH_STACK.length}
+          paused={paused}
         />
       ))}
     </group>
@@ -185,13 +207,25 @@ function OrbitingBadges() {
 
 export function AuthSceneCanvas() {
   const [activeHighlightIndex, setActiveHighlightIndex] = useState(0);
+  const [reducedMotion, setReducedMotion] = useState(false);
 
   useEffect(() => {
+    if (typeof window === "undefined" || !window.matchMedia) return;
+    const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => setReducedMotion(mq.matches);
+    update();
+    mq.addEventListener?.("change", update);
+    return () => mq.removeEventListener?.("change", update);
+  }, []);
+
+  useEffect(() => {
+    if (reducedMotion) return;
     const timer = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       setActiveHighlightIndex((prev) => (prev + 1) % HIGHLIGHTS.length);
     }, 3000);
     return () => clearInterval(timer);
-  }, []);
+  }, [reducedMotion]);
 
   const activeHighlight = HIGHLIGHTS[activeHighlightIndex];
   const Icon = activeHighlight.icon;
@@ -231,13 +265,17 @@ export function AuthSceneCanvas() {
 
       {/* Center 3D Three.js AI Core Canvas */}
       <div className="w-full h-[360px] sm:h-[450px] relative my-auto overflow-visible">
-        <Canvas camera={{ position: [0, 0, 8.5], fov: 46 }} gl={{ alpha: true }}>
+        <Canvas
+          dpr={[1, 1.5]}
+          camera={{ position: [0, 0, 8.5], fov: 46 }}
+          gl={{ alpha: true, antialias: true, powerPreference: "default" }}
+        >
           <ambientLight intensity={0.8} />
           <directionalLight position={[10, 10, 5]} intensity={1.5} color="#3B82F6" />
           <pointLight position={[-8, -5, -5]} intensity={1.5} color="#06B6D4" />
 
-          <CoreSphere />
-          <OrbitingBadges />
+          <CoreSphere paused={reducedMotion} />
+          <OrbitingBadges paused={reducedMotion} />
 
           <OrbitControls
             enableZoom={false}

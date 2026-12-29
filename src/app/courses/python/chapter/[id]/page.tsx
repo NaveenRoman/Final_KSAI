@@ -1254,18 +1254,29 @@ const saveLessonProgress = async (
     }
   }, [session, isPending]);
 
-  // Load notes and quiz details
+  const activeLoadAbortRef = useRef<AbortController | null>(null);
+
+  // Load notes and quiz details (render chapter immediately; load quiz non-blocking)
   const loadPageData = async () => {
+    if (activeLoadAbortRef.current) {
+      activeLoadAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    activeLoadAbortRef.current = controller;
+    const { signal } = controller;
+
     setLoading(true);
     setError(null);
     try {
       // 1. Fetch Notes & Metadata
-      const chapterRes = await fetch(`/api/courses/python/chapters/${chapterOrder}`);
+      const chapterRes = await fetch(`/api/courses/python/chapters/${chapterOrder}`, { signal });
+      if (signal.aborted) return;
       if (!chapterRes.ok) {
         let errData: any = null;
         try {
           errData = await chapterRes.json();
         } catch {}
+        if (signal.aborted) return;
 
         if (chapterRes.status === 403 || errData?.locked) {
           setLockedInfo(
@@ -1285,6 +1296,7 @@ const saveLessonProgress = async (
       }
 
       const chapterData = await chapterRes.json();
+      if (signal.aborted) return;
 
       if (!chapterData.success) {
         if (chapterData.locked) {
@@ -1318,29 +1330,43 @@ const saveLessonProgress = async (
         }
       }
 
-      // 2. Fetch Quiz Questions to check if a quiz exists
-      try {
-        const quizRes = await fetch(`/api/courses/python/chapters/${chapterOrder}/quiz`);
-        if (quizRes.ok) {
+      // Render lesson content immediately — do not block on independent quiz fetch
+      if (Array.isArray(chapterData.quizQuestions) && chapterData.quizQuestions.length > 0) {
+        setQuizQuestions(chapterData.quizQuestions);
+        setLoading(false);
+        return;
+      }
+
+      setLoading(false);
+
+      // 2. Fallback: fetch Quiz asynchronously only when not preloaded
+      void fetch(`/api/courses/python/chapters/${chapterOrder}/quiz`, { signal })
+        .then(async (quizRes) => {
+          if (signal.aborted || !quizRes.ok) return;
           const quizData = await quizRes.json();
-          if (quizData.success) {
+          if (!signal.aborted && quizData?.success) {
             setQuizQuestions(quizData.questions || []);
           }
-        }
-      } catch (quizErr) {
-        console.warn("Quiz load notice:", quizErr);
-      }
+        })
+        .catch((quizErr) => {
+          if (!signal.aborted) {
+            console.warn("Quiz load notice:", quizErr);
+          }
+        });
     } catch (e) {
+      if (signal.aborted) return;
       console.error(e);
       setError("Network error connecting to learning server.");
-    } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-  loadPageData();
-}, [chapterOrder]);
+    loadPageData();
+    return () => {
+      activeLoadAbortRef.current?.abort();
+    };
+  }, [chapterOrder]);
 
 useEffect(() => {
   const sections = getLessons();
