@@ -68,8 +68,18 @@ function generateContextualFallbackResponse(
     return `### 💡 Suggestions to Improve Your ${language} Code:\n\n1. **Modularity**: Break down calculations and display logic into reusable functions or methods.\n2. **Input Flexibility**: Use dynamic user input (e.g., \`Scanner\` in Java, \`input()\` in Python, \`cin\` in C++) instead of hardcoded sample values.\n3. **Formatting**: Use structured formatting (like \`printf\` or \`String.format\`) for cleaner tabular output.`;
   }
 
-  // 5. Default contextual explanation
-  return `In your ${language} program (${learningLevel.toUpperCase()} level):\n\nRegarding your question **"${question}"**:\n\nThe code defines variables and logic structured to achieve the program goal. You can experiment by modifying variable values or adding new statements to see how the output changes!`;
+  // 5. Default contextual explanation (complete, accurate, language-specific syntax guidance)
+  const langLower = language.toLowerCase();
+  const starterSnippet =
+    langLower === "python"
+      ? `\`\`\`python\ndef main():\n    print("Hello from Python!")\n\nif __name__ == "__main__":\n    main()\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from Python!\n\`\`\``
+      : langLower === "cpp" || langLower === "c++"
+      ? `\`\`\`cpp\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello from C++!" << endl;\n    return 0;\n}\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from C++!\n\`\`\``
+      : langLower === "c"
+      ? `\`\`\`c\n#include <stdio.h>\n\nint main(void) {\n    printf("Hello from C!\\n");\n    return 0;\n}\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from C!\n\`\`\``
+      : `\`\`\`java\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from Java!");\n    }\n}\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from Java!\n\`\`\``;
+
+  return `I'm currently operating in offline mentor mode for **${language}** (${learningLevel.toUpperCase()} level), so I cannot reach the live AI model to generate a custom solution for **"${question}"**.\n\nHere is a complete, runnable **${language}** template you can build on:\n\n${starterSnippet}\n\nPlease retry in a moment or share the specific code/error you'd like reviewed.`;
 }
 
 export async function POST(request: NextRequest) {
@@ -118,8 +128,24 @@ export async function POST(request: NextRequest) {
 
     const question = (body.question || body.message || "").trim();
     const code = body.code || "";
-    const language = body.language || "Java";
-    const fileName = body.fileName || "Main.java";
+    const detectProgrammingLanguage = (text: string, fallbackLang?: string): string => {
+      const q = text.toLowerCase();
+      if (/\bc\+\+\b|\bcpp\b|\bstd::|\bcout\b|\bcin\b|\b#include\s*<iostream>/.test(q)) return "C++";
+      if (/\bpython\b|\bdef\s+\w+|\bprint\(|\blist comprehension\b|\bdict\b/.test(q)) return "Python";
+      if (/\bjava\b|\bsystem\.out\b|\bpublic class\b|\bjvm\b|\barraylist\b/.test(q)) return "Java";
+      if (/\bin c\b|\bc program\b|\bc language\b|\bprintf\b|\bscanf\b|\bmalloc\b|\b#include\s*<stdio\.h>/.test(q)) return "C";
+      return fallbackLang || "Java";
+    };
+    const language = detectProgrammingLanguage(question, body.language);
+    const defaultFileForLang =
+      language === "Python"
+        ? "main.py"
+        : language === "C++"
+        ? "main.cpp"
+        : language === "C"
+        ? "main.c"
+        : "Main.java";
+    const fileName = body.fileName || defaultFileForLang;
     const learningLevel = body.learningLevel || body.level || "beginner";
     const history = Array.isArray(body.history) ? body.history : [];
     const challenge = body.challenge || null;

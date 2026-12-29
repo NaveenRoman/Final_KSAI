@@ -85,17 +85,97 @@ export function RightAIPanel(_props: RightAIPanelProps) {
     time: "Just now",
   });
 
-  const [messages, setMessages] = useState([createInitialMessage(firstName)]);
+  type PanelMessage = {
+    id: string;
+    sender: "user" | "ai" | string;
+    text: string;
+    time: string;
+  };
+
+  const detectLanguageFromQuestion = (text: string): string => {
+    const q = text.toLowerCase();
+    if (/\bc\+\+\b|\bcpp\b|\bstd::|\bcout\b|\bcin\b|\bvector</.test(q)) return "C++";
+    if (/\bpython\b|\bdef\s+\w+|\bprint\(|\blist comprehension\b|\bpytest\b/.test(q)) return "Python";
+    if (/\bjava\b|\bsystem\.out\b|\bpublic class\b|\bspring boot\b|\bjvm\b/.test(q)) return "Java";
+    if (/\bin c\b|\bc program\b|\bc language\b|\bprintf\b|\bscanf\b|\bmalloc\b|\bpointer\b/.test(q)) return "C";
+    return "Java";
+  };
+
+  const dedupeMessages = (list: PanelMessage[]): PanelMessage[] => {
+    const seen = new Set<string>();
+    const out: PanelMessage[] = [];
+    for (const item of list) {
+      if (!item || !item.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+    }
+    return out.slice(-60);
+  };
+
+  const getStorageKey = (uid: string) => `ksai_right_ai_chat_v1_${uid}`;
+
+  const renderMessageContent = (text: string) => {
+    const segments = text.split(/(```[\w+\-#]*\r?\n[\s\S]*?```)/g);
+    return segments.map((seg, idx) => {
+      const codeMatch = seg.match(/^```([\w+\-#]*)\r?\n([\s\S]*?)```$/);
+      if (codeMatch) {
+        const lang = codeMatch[1] || "code";
+        const codeBody = codeMatch[2].replace(/\s+$/, "");
+        return (
+          <div
+            key={`code-${idx}`}
+            className="my-1.5 rounded-lg overflow-hidden border border-[var(--border-subtle)] bg-[#0B1120] text-slate-100"
+          >
+            <div className="px-2 py-1 text-[9px] font-mono uppercase tracking-wider text-cyan-300 bg-slate-900 border-b border-white/10">
+              {lang}
+            </div>
+            <pre className="p-2 overflow-x-auto text-[11px] font-mono leading-relaxed">
+              <code>{codeBody}</code>
+            </pre>
+          </div>
+        );
+      }
+      return (
+        <span key={`txt-${idx}`} className="whitespace-pre-wrap break-words">
+          {seg}
+        </span>
+      );
+    });
+  };
+
+  const [messages, setMessages] = useState<PanelMessage[]>([createInitialMessage(firstName)]);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
 
   const currentUserId = authUser?.id || "anonymous";
   const prevUserIdRef = useRef<string | null>(null);
+  const hydratedUserIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (prevUserIdRef.current !== null && prevUserIdRef.current !== currentUserId) {
-      setMessages([createInitialMessage(firstName)]);
-    } else if (prevUserIdRef.current === null && firstName) {
+    const loadForUser = (uid: string): PanelMessage[] | null => {
+      if (typeof window === "undefined" || uid === "anonymous") return null;
+      try {
+        const raw = window.localStorage.getItem(getStorageKey(uid));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return dedupeMessages(parsed);
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    };
+
+    if (prevUserIdRef.current !== currentUserId) {
+      const restored = loadForUser(currentUserId);
+      if (restored && restored.length > 0) {
+        setMessages(restored);
+      } else {
+        setMessages([createInitialMessage(firstName)]);
+      }
+      hydratedUserIdRef.current = currentUserId;
+    } else if (firstName && prevUserIdRef.current === currentUserId) {
       setMessages((prev) => {
         if (prev.length === 1 && prev[0].id === "initial-welcome") {
           return [createInitialMessage(firstName)];
@@ -105,6 +185,21 @@ export function RightAIPanel(_props: RightAIPanelProps) {
     }
     prevUserIdRef.current = currentUserId;
   }, [currentUserId, firstName]);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      currentUserId === "anonymous" ||
+      hydratedUserIdRef.current !== currentUserId
+    ) {
+      return;
+    }
+    try {
+      window.localStorage.setItem(getStorageKey(currentUserId), JSON.stringify(dedupeMessages(messages)));
+    } catch {
+      // Ignore storage quota errors safely
+    }
+  }, [messages, currentUserId]);
 
   const [tasks, setTasks] = useState([
     { id: "1", label: "Complete System Design Chapter 4", done: false, icon: BookOpen },
@@ -133,14 +228,25 @@ export function RightAIPanel(_props: RightAIPanelProps) {
   const handleSend = async (userText: string) => {
     if (!userText.trim()) return;
 
-    const userMsg = {
-      id: Date.now().toString(),
+    const nowId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    const userMsg: PanelMessage = {
+      id: `u-${nowId}`,
       sender: "user",
       text: userText,
       time: "Now",
     };
 
-    setMessages((prev) => [...prev, userMsg].slice(-60));
+    const historyPayload = messages
+      .filter((m) => m.id !== "initial-welcome")
+      .slice(-10)
+      .map((m) => ({
+        role: m.sender === "user" ? "user" : "assistant",
+        content: m.text,
+      }));
+
+    const detectedLanguage = detectLanguageFromQuestion(userText);
+
+    setMessages((prev) => dedupeMessages([...prev, userMsg]));
     setInput("");
     setIsTyping(true);
 
@@ -151,8 +257,9 @@ export function RightAIPanel(_props: RightAIPanelProps) {
         body: JSON.stringify({
           question: userText,
           message: userText,
-          language: "Java",
+          language: detectedLanguage,
           learningLevel: "intermediate",
+          history: historyPayload,
         }),
       });
 
@@ -161,33 +268,37 @@ export function RightAIPanel(_props: RightAIPanelProps) {
         const responseText =
           data?.response ||
           data?.data?.response ||
-          "I can help answer your questions on KnowledgeStream AI!";
+          "";
+
+        if (!responseText) {
+          throw new Error("Empty response");
+        }
 
         setMessages((prev) =>
-          [
+          dedupeMessages([
             ...prev,
             {
-              id: (Date.now() + 1).toString(),
+              id: `a-${nowId}`,
               sender: "ai",
               text: responseText,
               time: "Just now",
             },
-          ].slice(-60)
+          ])
         );
       } else {
-        throw new Error("Server error");
+        throw new Error(`Server error ${res.status}`);
       }
     } catch {
       setMessages((prev) =>
-        [
+        dedupeMessages([
           ...prev,
           {
-            id: (Date.now() + 1).toString(),
+            id: `e-${nowId}`,
             sender: "ai",
-            text: "Course Recommendation: For developer job placement, consider starting with Java Full Stack or Python AI & Data Structures.",
+            text: "Sorry, I couldn't reach the AI assistant right now. Please try asking again in a moment.",
             time: "Just now",
           },
-        ].slice(-60)
+        ])
       );
     } finally {
       setIsTyping(false);
@@ -471,9 +582,9 @@ export function RightAIPanel(_props: RightAIPanelProps) {
                     </span>
                     <span className="text-[var(--text-muted)]">{m.time}</span>
                   </div>
-                  <p className="whitespace-pre-wrap break-words text-xs text-[var(--text-primary)]">
-                    {m.text}
-                  </p>
+                  <div className="text-xs text-[var(--text-primary)] leading-relaxed">
+                    {renderMessageContent(m.text)}
+                  </div>
                 </motion.div>
               ))}
 

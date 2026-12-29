@@ -258,6 +258,100 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
     const hasTriggeredAutoChapterRecapRef = useRef<boolean>(false);
     const isAdvancingRef = useRef<boolean>(false);
 
+    // Continuity snapshot refs (preserve exact teaching position across pause, stop, and reload)
+    const pausedFromStateRef = useRef<TeacherState>("EXPLAINING");
+    const currentUnitIndexRef = useRef<number>(0);
+    const currentSentenceIndexRef = useRef<number>(0);
+    const currentTopicTitleRef = useRef<string>("");
+    const currentExplanationTextRef = useRef<string>("");
+    const currentSentencesRef = useRef<string[]>([]);
+    const resumePendingSnapshotRef = useRef<{
+      topicTitle: string;
+      unitIndex: number;
+      sentenceIndex: number;
+      teacherText: string;
+      sentences: string[];
+      updatedAt: number;
+    } | null>(null);
+    const [hasSavedResumePosition, setHasSavedResumePosition] = useState<boolean>(false);
+
+    const getTeacherPositionKey = (topicTitle: string): string | null => {
+      const cleanEmail = (userEmail || "").trim().toLowerCase();
+      if (!cleanEmail || !topicTitle) return null;
+      return `ksai_teacher_pos_v1_${cleanEmail}_${(course || "course").toLowerCase().trim()}_${chapterId || "chapter"}_${topicTitle.trim().toLowerCase()}`;
+    };
+
+    const persistTeacherPosition = (
+      topicTitle: string,
+      unitIndex: number,
+      sentenceIndex: number,
+      text: string,
+      sentences: string[]
+    ) => {
+      const snapshot = {
+        topicTitle,
+        unitIndex: Math.max(0, unitIndex),
+        sentenceIndex: Math.max(0, sentenceIndex),
+        teacherText: text,
+        sentences,
+        updatedAt: Date.now(),
+      };
+      resumePendingSnapshotRef.current = snapshot;
+      if (typeof window === "undefined") return;
+      const key = getTeacherPositionKey(topicTitle);
+      if (!key) return;
+      try {
+        window.localStorage.setItem(key, JSON.stringify(snapshot));
+      } catch {
+        // Ignore storage quota errors safely
+      }
+    };
+
+    const loadTeacherPosition = (topicTitle: string) => {
+      if (
+        resumePendingSnapshotRef.current &&
+        resumePendingSnapshotRef.current.topicTitle.trim().toLowerCase() === topicTitle.trim().toLowerCase()
+      ) {
+        return resumePendingSnapshotRef.current;
+      }
+      if (typeof window === "undefined") return null;
+      const key = getTeacherPositionKey(topicTitle);
+      if (!key) return null;
+      try {
+        const raw = window.localStorage.getItem(key);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (
+          parsed &&
+          typeof parsed.unitIndex === "number" &&
+          typeof parsed.sentenceIndex === "number"
+        ) {
+          return parsed as {
+            topicTitle: string;
+            unitIndex: number;
+            sentenceIndex: number;
+            teacherText: string;
+            sentences: string[];
+            updatedAt: number;
+          };
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    };
+
+    const clearTeacherPosition = (topicTitle?: string) => {
+      resumePendingSnapshotRef.current = null;
+      setHasSavedResumePosition(false);
+      if (typeof window === "undefined" || !topicTitle) return;
+      const key = getTeacherPositionKey(topicTitle);
+      if (!key) return;
+      try {
+        window.localStorage.removeItem(key);
+      } catch {}
+    };
+
     // Safe In-Memory Deduplication & Cache (scoped to course + chapter + topic)
     const topicCacheRef = useRef<Record<string, string>>({});
     const pendingRequestRef = useRef<Record<string, Promise<string>>>({});
@@ -280,16 +374,37 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
     const sessionReteachRef = useRef<string[]>([]);
 
     useEffect(() => {
-      isMountedRef.current = true;
       voiceEnabledRef.current = voiceEnabled;
+    }, [voiceEnabled]);
+
+    useEffect(() => {
       speedRef.current = speed;
+    }, [speed]);
+
+    useEffect(() => {
+      isMountedRef.current = true;
       return () => {
         isMountedRef.current = false;
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.cancel();
         }
       };
-    }, [voiceEnabled, speed]);
+    }, []);
+
+    useEffect(() => {
+      const targetTopic = activeTopic || (allTopics && allTopics[0]) || chapterTitle || "";
+      if (!targetTopic) {
+        setHasSavedResumePosition(false);
+        return;
+      }
+      const saved = loadTeacherPosition(targetTopic);
+      if (saved && (saved.unitIndex > 0 || saved.sentenceIndex > 0)) {
+        resumePendingSnapshotRef.current = saved;
+        setHasSavedResumePosition(true);
+      } else {
+        setHasSavedResumePosition(false);
+      }
+    }, [activeTopic, allTopics, chapterTitle, course, chapterId, userEmail]);
 
     // Authoritative Topic Extractor from Lesson Source
     const extractTopicSourceContent = (topicName: string): string => {
@@ -618,16 +733,20 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
 
     const deliverExplanation = async (
       explanationText: string,
-      sessionKey: string
+      sessionKey: string,
+      startSentenceIndex: number = 0
     ): Promise<boolean> => {
       const sentences = splitIntoSentences(explanationText);
       if (sentences.length === 0) return true;
 
+      const clampedStart = Math.max(0, Math.min(startSentenceIndex, sentences.length - 1));
+      currentExplanationTextRef.current = explanationText;
+      currentSentencesRef.current = sentences;
       setCurrentUnitSentences(sentences);
-      setActiveSentenceIndex(-1);
+      setActiveSentenceIndex(clampedStart);
       sentenceSpanRefs.current = [];
 
-      let sIdx = 0;
+      let sIdx = clampedStart;
       let sentenceRetries = 0;
       while (sIdx < sentences.length) {
         if (
@@ -659,6 +778,16 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         }
 
         const sentence = sentences[sIdx];
+        currentSentenceIndexRef.current = sIdx;
+        if (currentTopicTitleRef.current) {
+          persistTeacherPosition(
+            currentTopicTitleRef.current,
+            currentUnitIndexRef.current,
+            sIdx,
+            explanationText,
+            sentences
+          );
+        }
 
         if (isMountedRef.current) {
           setActiveSentenceIndex(sIdx);
@@ -1442,6 +1571,7 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
       }
 
       clearHighlight();
+      clearTeacherPosition(topicTitle);
 
       // Evaluate performance
       const perf = evaluateSectionPerformance(topicTitle);
@@ -1506,10 +1636,24 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
     // --------------------------------------------------
     // Core Topic Teaching Execution (Optimized, Single-Request)
     // --------------------------------------------------
-    const startTeaching = async () => {
+    const startTeaching = async (options?: { forceRestart?: boolean }) => {
       if (!isMountedRef.current) return;
 
       const topicTitle = activeTopic || (allTopics && allTopics[0]) || chapterTitle || "Core Concept";
+      currentTopicTitleRef.current = topicTitle;
+
+      // Cancel any prior speech to prevent overlapping audio
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+
+      const savedPosition = options?.forceRestart ? null : loadTeacherPosition(topicTitle);
+      if (options?.forceRestart) {
+        clearTeacherPosition(topicTitle);
+      }
+      const resumeUnitIdx = savedPosition ? Math.max(0, savedPosition.unitIndex) : 0;
+      const resumeSentenceIdx = savedPosition ? Math.max(0, savedPosition.sentenceIndex) : 0;
+
       const sessionKey = `${course}_${chapterTitle}_${topicTitle}_${Date.now()}`;
       activeSessionKeyRef.current = sessionKey;
 
@@ -1518,13 +1662,20 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
       nextRequestedRef.current = false;
       checkpointContinueRef.current = false;
 
-      sessionExplanationsRef.current = [];
-      sessionCheckpointsRef.current = [];
-      sessionReteachRef.current = [];
+      if (!savedPosition) {
+        sessionExplanationsRef.current = [];
+        sessionCheckpointsRef.current = [];
+        sessionReteachRef.current = [];
+        setCurrentUnitSentences([]);
+        setActiveSentenceIndex(-1);
+        setTeacherText("");
+      } else {
+        setTeacherText(savedPosition.teacherText || "");
+        setCurrentUnitSentences(savedPosition.sentences || []);
+        setActiveSentenceIndex(resumeSentenceIdx);
+        setHasSavedResumePosition(true);
+      }
 
-      setCurrentUnitSentences([]);
-      setActiveSentenceIndex(-1);
-      setTeacherText("");
       setCurrentTitle(topicTitle);
       setSectionStartTime(Date.now());
       setCheckpointAttempts(0);
@@ -1540,11 +1691,13 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
       const units = decomposeTopicUnits(topicTitle, topicContent);
       const courseLang = (course || "general").toLowerCase() as ProgrammingLanguage;
 
-      const alreadyTaughtUnits: string[] = [];
+      const safeStartUnit = Math.min(resumeUnitIdx, Math.max(0, units.length - 1));
+      const alreadyTaughtUnits: string[] = units.slice(0, safeStartUnit).map((u) => u.unitTitle);
 
-      for (let uIdx = 0; uIdx < units.length; uIdx++) {
+      for (let uIdx = safeStartUnit; uIdx < units.length; uIdx++) {
         if (stopRef.current || !isMountedRef.current || activeSessionKeyRef.current !== sessionKey) return;
 
+        currentUnitIndexRef.current = uIdx;
         const unit = units[uIdx];
         const unitHeader =
           units.length > 1
@@ -1571,12 +1724,19 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         );
         setCurrentInstruction(parsedInstruction);
 
-        // Speak & Deliver Explanation with Sentence Highlighting
+        // Speak & Deliver Explanation with Sentence Highlighting (resuming exact segment when applicable)
         setState("EXPLAINING");
         setTeacherText(parsedInstruction.spokenExplanation);
-        sessionExplanationsRef.current.push(parsedInstruction.spokenExplanation);
+        if (!savedPosition || uIdx > safeStartUnit) {
+          sessionExplanationsRef.current.push(parsedInstruction.spokenExplanation);
+        }
 
-        const delivered = await deliverExplanation(parsedInstruction.spokenExplanation, sessionKey);
+        const startSentenceForThisUnit = uIdx === safeStartUnit ? resumeSentenceIdx : 0;
+        const delivered = await deliverExplanation(
+          parsedInstruction.spokenExplanation,
+          sessionKey,
+          startSentenceForThisUnit
+        );
         if (
           !delivered ||
           stopRef.current ||
@@ -1591,6 +1751,9 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
           await new Promise((r) => setTimeout(r, 600));
         }
       }
+
+      // Clear saved resume position once all explanation units finished cleanly and checkpoint begins
+      clearTeacherPosition(topicTitle);
 
       // STEP 3: Mandatory Interactive Understanding Checkpoint
       setState("CHECKPOINT");
@@ -1689,7 +1852,20 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         void startTeaching();
       },
       pause: () => {
+        if (state !== "PAUSED" && state !== "IDLE" && state !== "COMPLETED") {
+          pausedFromStateRef.current = state;
+        }
         pauseRef.current = true;
+        if (currentTopicTitleRef.current) {
+          persistTeacherPosition(
+            currentTopicTitleRef.current,
+            currentUnitIndexRef.current,
+            currentSentenceIndexRef.current,
+            currentExplanationTextRef.current,
+            currentSentencesRef.current
+          );
+          setHasSavedResumePosition(true);
+        }
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.pause();
         }
@@ -1700,9 +1876,19 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         if (voiceEnabledRef.current && typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.resume();
         }
-        setState("EXPLAINING");
+        setState(pausedFromStateRef.current || "EXPLAINING");
       },
       stop: () => {
+        if (currentTopicTitleRef.current && currentSentencesRef.current.length > 0) {
+          persistTeacherPosition(
+            currentTopicTitleRef.current,
+            currentUnitIndexRef.current,
+            currentSentenceIndexRef.current,
+            currentExplanationTextRef.current,
+            currentSentencesRef.current
+          );
+          setHasSavedResumePosition(true);
+        }
         stopRef.current = true;
         pauseRef.current = false;
         activeSessionKeyRef.current = "";
@@ -1711,10 +1897,6 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         }
         clearHighlight();
         setState("IDLE");
-        setUnderstandingStep("EXPLAINING");
-        setCurrentUnitSentences([]);
-        setActiveSentenceIndex(-1);
-        setTeacherText("");
       },
     }));
 
@@ -1724,9 +1906,27 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
         if (voiceEnabledRef.current && typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.resume();
         }
-        setState("EXPLAINING");
-      } else if (state === "EXPLAINING" || state === "READING") {
+        setState(pausedFromStateRef.current || "EXPLAINING");
+      } else if (
+        state === "EXPLAINING" ||
+        state === "READING" ||
+        state === "RETEACHING" ||
+        state === "QUICK_RECAP" ||
+        state === "CHAPTER_RECAP" ||
+        state === "THINKING"
+      ) {
+        pausedFromStateRef.current = state;
         pauseRef.current = true;
+        if (currentTopicTitleRef.current) {
+          persistTeacherPosition(
+            currentTopicTitleRef.current,
+            currentUnitIndexRef.current,
+            currentSentenceIndexRef.current,
+            currentExplanationTextRef.current,
+            currentSentencesRef.current
+          );
+          setHasSavedResumePosition(true);
+        }
         if (typeof window !== "undefined" && "speechSynthesis" in window) {
           window.speechSynthesis.pause();
         }
@@ -1737,16 +1937,30 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
     };
 
     const handleReplayUnit = () => {
+      stopRef.current = true;
+      pauseRef.current = false;
+      activeSessionKeyRef.current = "";
+      const topicTitle = activeTopic || (allTopics && allTopics[0]) || chapterTitle || "Core Concept";
+      clearTeacherPosition(topicTitle);
       if (typeof window !== "undefined" && "speechSynthesis" in window) {
         window.speechSynthesis.cancel();
       }
-      activeSessionKeyRef.current = "";
       setTimeout(() => {
-        void startTeaching();
+        void startTeaching({ forceRestart: true });
       }, 50);
     };
 
     const handleStopTeaching = () => {
+      if (currentTopicTitleRef.current && currentSentencesRef.current.length > 0) {
+        persistTeacherPosition(
+          currentTopicTitleRef.current,
+          currentUnitIndexRef.current,
+          currentSentenceIndexRef.current,
+          currentExplanationTextRef.current,
+          currentSentencesRef.current
+        );
+        setHasSavedResumePosition(true);
+      }
       stopRef.current = true;
       pauseRef.current = false;
       activeSessionKeyRef.current = "";
@@ -1755,10 +1969,6 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
       }
       clearHighlight();
       setState("IDLE");
-      setUnderstandingStep("EXPLAINING");
-      setCurrentUnitSentences([]);
-      setActiveSentenceIndex(-1);
-      setTeacherText("");
     };
 
     const toggleVoice = () => {
@@ -1842,7 +2052,13 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
               <button
                 type="button"
                 onClick={togglePlayPause}
-                title={state === "PAUSED" ? "Resume teaching" : isRunning ? "Pause teaching" : "Start teaching"}
+                title={
+                  state === "PAUSED" || (state === "IDLE" && hasSavedResumePosition)
+                    ? "Resume teaching from saved position"
+                    : isRunning
+                    ? "Pause teaching"
+                    : "Start teaching"
+                }
                 className="flex-1 sm:flex-none p-2 rounded-xl bg-white/20 hover:bg-white/30 text-white transition-all min-h-[38px] min-w-[38px] flex items-center justify-center cursor-pointer active:scale-95"
               >
                 {state === "PAUSED" ? <Play size={15} /> : isRunning ? <Pause size={15} /> : <Play size={15} />}
@@ -1851,7 +2067,7 @@ export const LiveTeacher = forwardRef<LiveTeacherHandle, LiveTeacherProps>(
               <button
                 type="button"
                 onClick={handleReplayUnit}
-                title="Replay this concept"
+                title="Restart this concept from the beginning"
                 className="flex-1 sm:flex-none p-2 rounded-xl bg-white/20 hover:bg-white/30 text-white transition-all min-h-[38px] min-w-[38px] flex items-center justify-center cursor-pointer active:scale-95"
               >
                 <RotateCcw size={15} />

@@ -17,11 +17,57 @@ import { useEditorTheme } from "./EditorTheme";
 import { useTabs } from "./tabs/TabContext";
 import { useLanguage } from "./languages/LanguageContext";
 import { useChallenge } from "./challenge/ChallengeContext";
+import { getCachedAuthMe, getSnapshotAuthMe } from "@/lib/app-client-store";
 
 interface ChatMessage {
+  id?: string;
   role: "user" | "assistant";
   content: string;
 }
+
+const dedupeEditorMessages = (list: ChatMessage[]): ChatMessage[] => {
+  const seen = new Set<string>();
+  const out: ChatMessage[] = [];
+  for (const item of list) {
+    if (!item || typeof item.content !== "string") continue;
+    const key = item.id || `${item.role}:${item.content.slice(0, 120)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item.id ? item : { ...item, id: key });
+  }
+  return out.slice(-80);
+};
+
+const renderFormattedChatContent = (text: string, darkMode: boolean) => {
+  const segments = text.split(/(```[\w+\-#]*\r?\n[\s\S]*?```)/g);
+  return segments.map((seg, idx) => {
+    const codeMatch = seg.match(/^```([\w+\-#]*)\r?\n([\s\S]*?)```$/);
+    if (codeMatch) {
+      const lang = codeMatch[1] || "code";
+      const codeBody = codeMatch[2].replace(/\s+$/, "");
+      return (
+        <div
+          key={`code-${idx}`}
+          className={`my-2 rounded-xl overflow-hidden border ${
+            darkMode ? "border-white/10 bg-[#0B1120] text-slate-100" : "border-gray-300 bg-slate-900 text-slate-100"
+          }`}
+        >
+          <div className="px-3 py-1 text-[10px] font-mono uppercase tracking-wider text-cyan-300 bg-slate-950/80 border-b border-white/10">
+            {lang}
+          </div>
+          <pre className="p-3 overflow-x-auto text-xs font-mono leading-relaxed">
+            <code>{codeBody}</code>
+          </pre>
+        </div>
+      );
+    }
+    return (
+      <span key={`txt-${idx}`} className="whitespace-pre-wrap break-words">
+        {seg}
+      </span>
+    );
+  });
+};
 
 type SpeechRecognitionType = any;
 
@@ -35,6 +81,57 @@ export default function AIChatPanel() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const [authUserId, setAuthUserId] = useState<string | null>(() => getSnapshotAuthMe()?.id ?? null);
+  const hydratedUserRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getCachedAuthMe().then(({ status, user }) => {
+      if (active && status === 200 && user?.id) {
+        setAuthUserId(user.id);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const storageKey = authUserId ? `ksai_editor_ai_chat_v1_${authUserId}` : null;
+
+  useEffect(() => {
+    if (!authUserId || !storageKey || typeof window === "undefined") {
+      if (hydratedUserRef.current && hydratedUserRef.current !== authUserId) {
+        setMessages([]);
+        hydratedUserRef.current = null;
+      }
+      return;
+    }
+    if (hydratedUserRef.current === authUserId) return;
+    hydratedUserRef.current = authUserId;
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setMessages(dedupeEditorMessages(parsed));
+          return;
+        }
+      }
+    } catch {
+      // Ignore corrupted local history
+    }
+    setMessages([]);
+  }, [authUserId, storageKey]);
+
+  useEffect(() => {
+    if (!storageKey || typeof window === "undefined" || hydratedUserRef.current !== authUserId) return;
+    try {
+      window.localStorage.setItem(storageKey, JSON.stringify(dedupeEditorMessages(messages)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [messages, storageKey, authUserId]);
+
   const [isListening, setIsListening] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionType | null>(null);
@@ -43,6 +140,11 @@ export default function AIChatPanel() {
   if (loading) return;
 
   setMessages([]);
+  if (storageKey && typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(storageKey);
+    } catch {}
+  }
 }
 
 function toggleVoiceInput() {
@@ -147,11 +249,12 @@ useEffect(() => {
     }
 
     const userMessage: ChatMessage = {
+      id: `u-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       role: "user",
       content: question,
     };
 
-    const updatedMessages = [...messages, userMessage];
+    const updatedMessages = dedupeEditorMessages([...messages, userMessage]);
 
     setMessages(updatedMessages);
     setMessage("");
@@ -210,13 +313,16 @@ useEffect(() => {
         throw new Error("AI returned an empty response.");
       }
 
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: "assistant",
-          content: aiResponse,
-        },
-      ]);
+      setMessages((prev) =>
+        dedupeEditorMessages([
+          ...prev,
+          {
+            id: `a-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            role: "assistant",
+            content: aiResponse,
+          },
+        ])
+      );
 
     } catch (error) {
       console.error("Codenthra AI Chat Error:", error);
@@ -394,7 +500,7 @@ useEffect(() => {
             )}
 
             <div
-              className={`rounded-2xl px-4 py-3 max-w-[80%] whitespace-pre-wrap text-sm leading-7 ${
+              className={`rounded-2xl px-4 py-3 max-w-[85%] text-sm leading-7 ${
                 chat.role === "user"
                   ? "bg-cyan-600 text-white"
                   : darkMode
@@ -402,7 +508,9 @@ useEffect(() => {
                     : "bg-gray-100 text-gray-700"
               }`}
             >
-              {chat.content}
+              {chat.role === "assistant"
+                ? renderFormattedChatContent(chat.content, darkMode)
+                : <span className="whitespace-pre-wrap break-words">{chat.content}</span>}
             </div>
 
             {chat.role === "user" && (
