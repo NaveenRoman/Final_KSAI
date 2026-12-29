@@ -2,6 +2,7 @@ import { cookies, headers } from "next/headers";
 import { db } from "@/lib/db";
 import { auth } from "@/lib/auth";
 import { parseSessionToken } from "@/lib/auth-cookie";
+import { isDemoAccountDisabled } from "@/lib/demo-accounts";
 import {
   UserRole,
   normalizeUserRole,
@@ -74,6 +75,7 @@ export async function getAuthenticatedUser(req?: Request): Promise<AuthContextUs
         name: true,
         email: true,
         role: true,
+        provider: true,
         college: true,
         department: true,
         collegeId: true,
@@ -82,7 +84,7 @@ export async function getAuthenticatedUser(req?: Request): Promise<AuthContextUs
       },
     });
 
-    if (!dbUser) return null;
+    if (!dbUser || isDemoAccountDisabled(dbUser)) return null;
 
     return {
       id: dbUser.id,

@@ -127,8 +127,8 @@ export async function POST(req: Request) {
         },
       });
     } else {
-      // Create new user via Better Auth:
-      // SECURITY: Force role to STUDENT; ignore client-supplied role; ignore client-supplied googleId
+      // Create new user via Better Auth without passing immutable server-only fields
+      // (`role`, `provider`, `googleId`, `passwordHash` have input: false in src/lib/auth.ts).
       const sessionResponse = await auth.api.signUpEmail({
         body: {
           email: cleanEmail,
@@ -138,14 +138,25 @@ export async function POST(req: Request) {
           college: targetCollege || "",
           department: department || "",
           currentYear: currentYear || "",
-          role: "STUDENT", // Forced to STUDENT for all public signups
           country: country || "United States",
-          provider: isVerifiedGoogleAccount ? "GOOGLE" : "CREDENTIALS",
-          googleId: serverVerifiedGoogleId || "",
-          passwordHash, // Store custom passwordHash field on the User table as well, to support legacy logins!
         },
         asResponse: true,
         headers: req.headers,
+      });
+
+      if (!sessionResponse.ok) {
+        return sessionResponse;
+      }
+
+      // Persist immutable server-controlled fields directly via Prisma (never from client body)
+      await db.user.update({
+        where: { email: cleanEmail },
+        data: {
+          role: "STUDENT", // Forced to STUDENT for all public signups
+          provider: isVerifiedGoogleAccount ? "GOOGLE" : "CREDENTIALS",
+          googleId: serverVerifiedGoogleId || "",
+          passwordHash, // Store custom passwordHash field on User table to support login verification
+        },
       });
 
       // Clean up email verification record after successful registration
