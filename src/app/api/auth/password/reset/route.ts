@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/db";
+import { isDemoAccountDisabled, isDemoAccountEmail } from "@/lib/demo-accounts";
 import bcrypt from "bcryptjs";
 
 export async function POST(req: Request) {
@@ -40,13 +41,20 @@ export async function POST(req: Request) {
       );
     }
 
-    // Hash new password and update user record
+    if (isDemoAccountDisabled(user)) {
+      return NextResponse.json(
+        { error: "This demo account is currently disabled. Contact the test operator." },
+        { status: 403 }
+      );
+    }
+
+    // Hash new password and update user record (never overwrite demo account provider flags)
     const passwordHash = await bcrypt.hash(password, 10);
     await db.user.update({
       where: { id: user.id },
       data: {
         passwordHash,
-        provider: "CREDENTIALS", // Reset provider to CREDENTIALS if they were social, or ensure they can log in
+        ...(isDemoAccountEmail(user.email) ? {} : { provider: "CREDENTIALS" }),
       },
     });
 

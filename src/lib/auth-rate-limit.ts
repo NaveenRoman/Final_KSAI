@@ -29,13 +29,18 @@ function enforceBoundedSize(map: Map<string, number[]>): void {
 }
 
 export function extractClientIp(req: Request): string {
+  const vercelFwd = req.headers.get("x-vercel-forwarded-for");
+  if (vercelFwd) {
+    const first = vercelFwd.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  if (realIp) return realIp;
   const fwd = req.headers.get("x-forwarded-for");
   if (fwd) {
     const first = fwd.split(",")[0]?.trim();
     if (first) return first;
   }
-  const realIp = req.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
   return "local";
 }
 
@@ -48,28 +53,42 @@ export function checkLoginRateLimit(
   const cleanIp = (ip || "local").trim();
 
   if (cleanEmail) {
-    const recentEmail = pruneWindow(emailFailures.get(cleanEmail) || [], now);
-    emailFailures.set(cleanEmail, recentEmail);
-    if (recentEmail.length >= MAX_LOGIN_FAILURES_PER_EMAIL) {
-      const oldest = recentEmail[0];
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((oldest + LOGIN_RATE_LIMIT_WINDOW_MS - now) / 1000)
-      );
-      return { allowed: false, retryAfterSeconds, scope: "email" };
+    const existingEmail = emailFailures.get(cleanEmail);
+    if (existingEmail) {
+      const recentEmail = pruneWindow(existingEmail, now);
+      if (recentEmail.length === 0) {
+        emailFailures.delete(cleanEmail);
+      } else {
+        emailFailures.set(cleanEmail, recentEmail);
+        if (recentEmail.length >= MAX_LOGIN_FAILURES_PER_EMAIL) {
+          const oldest = recentEmail[0];
+          const retryAfterSeconds = Math.max(
+            1,
+            Math.ceil((oldest + LOGIN_RATE_LIMIT_WINDOW_MS - now) / 1000)
+          );
+          return { allowed: false, retryAfterSeconds, scope: "email" };
+        }
+      }
     }
   }
 
   if (cleanIp && cleanIp !== "local") {
-    const recentIp = pruneWindow(ipFailures.get(cleanIp) || [], now);
-    ipFailures.set(cleanIp, recentIp);
-    if (recentIp.length >= MAX_LOGIN_FAILURES_PER_IP) {
-      const oldest = recentIp[0];
-      const retryAfterSeconds = Math.max(
-        1,
-        Math.ceil((oldest + LOGIN_RATE_LIMIT_WINDOW_MS - now) / 1000)
-      );
-      return { allowed: false, retryAfterSeconds, scope: "ip" };
+    const existingIp = ipFailures.get(cleanIp);
+    if (existingIp) {
+      const recentIp = pruneWindow(existingIp, now);
+      if (recentIp.length === 0) {
+        ipFailures.delete(cleanIp);
+      } else {
+        ipFailures.set(cleanIp, recentIp);
+        if (recentIp.length >= MAX_LOGIN_FAILURES_PER_IP) {
+          const oldest = recentIp[0];
+          const retryAfterSeconds = Math.max(
+            1,
+            Math.ceil((oldest + LOGIN_RATE_LIMIT_WINDOW_MS - now) / 1000)
+          );
+          return { allowed: false, retryAfterSeconds, scope: "ip" };
+        }
+      }
     }
   }
 
@@ -109,4 +128,8 @@ export function clearLoginFailures(ip: string, email: string): void {
 export function _resetLoginRateLimits(): void {
   emailFailures.clear();
   ipFailures.clear();
+}
+
+export function _getRateLimitMapSizes(): { emails: number; ips: number } {
+  return { emails: emailFailures.size, ips: ipFailures.size };
 }

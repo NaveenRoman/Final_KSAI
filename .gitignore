@@ -71,3 +71,6 @@ backups/
 
 # One-time local demo credentials (never commit)
 demo-credentials*
+**/demo-credentials*
+*.demo-credentials*
+demo_credentials*

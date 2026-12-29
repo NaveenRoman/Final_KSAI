@@ -1,6 +1,8 @@
 import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
 import { prismaAdapter } from "better-auth/adapters/prisma";
 import { db } from "@/lib/db";
+import { isDemoAccountDisabled } from "@/lib/demo-accounts";
 import bcrypt from "bcryptjs";
 
 export const auth = betterAuth({
@@ -47,6 +49,23 @@ export const auth = betterAuth({
     storeStateStrategy: "database",
   },
   databaseHooks: {
+    session: {
+      create: {
+        before: async (session) => {
+          // Security safeguard: Prevent session creation via any Better Auth endpoint for disabled demo accounts
+          const dbUser = await db.user.findUnique({
+            where: { id: session.userId },
+            select: { provider: true },
+          });
+          if (isDemoAccountDisabled(dbUser)) {
+            throw new APIError("FORBIDDEN", {
+              message: "This demo account is currently disabled. Contact the test operator.",
+            });
+          }
+          return { data: session };
+        },
+      },
+    },
     user: {
       update: {
         before: async (user) => {

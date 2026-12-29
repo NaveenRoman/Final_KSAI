@@ -2,7 +2,39 @@ import { NextResponse } from "next/server";
 import { headers } from "next/headers";
 import { auth } from "@/lib/auth";
 import { db } from "@/lib/db";
+import { isDemoAccountDisabled } from "@/lib/demo-accounts";
 import { calculateLevelFromLifetimeXp } from "@/lib/xp-config";
+
+const STALE_COOKIE_NAMES = [
+  "better-auth.session_token",
+  "__Secure-better-auth.session_token",
+  "better-auth.session-token",
+  "__Secure-better-auth.session-token",
+  "better-auth.session_data",
+  "sessionToken",
+  "session_token",
+  "ksai_session",
+];
+
+function unauthenticatedResponse() {
+  const response = NextResponse.json(
+    { error: "Not authenticated" },
+    { status: 401, headers: { "Cache-Control": "private, no-store" } }
+  );
+
+  for (const name of STALE_COOKIE_NAMES) {
+    response.cookies.set(name, "", {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === "production",
+      sameSite: "lax",
+      expires: new Date(0),
+      maxAge: 0,
+      path: "/",
+    });
+  }
+
+  return response;
+}
 
 export async function GET() {
   try {
@@ -15,34 +47,7 @@ export async function GET() {
 
     if (!u) {
       // Purge any invalid/unsigned/zombie session cookies from client browser
-      const response = NextResponse.json(
-        { error: "Not authenticated" },
-        { status: 401, headers: { "Cache-Control": "private, no-store" } }
-      );
-
-      const staleCookieNames = [
-        "better-auth.session_token",
-        "__Secure-better-auth.session_token",
-        "better-auth.session-token",
-        "__Secure-better-auth.session-token",
-        "better-auth.session_data",
-        "sessionToken",
-        "session_token",
-        "ksai_session",
-      ];
-
-      for (const name of staleCookieNames) {
-        response.cookies.set(name, "", {
-          httpOnly: true,
-          secure: process.env.NODE_ENV === "production",
-          sameSite: "lax",
-          expires: new Date(0),
-          maxAge: 0,
-          path: "/",
-        });
-      }
-
-      return response;
+      return unauthenticatedResponse();
     }
 
     const dbUser = await db.user.findUnique({
@@ -57,31 +62,36 @@ export async function GET() {
         currentYear: true,
         country: true,
         role: true,
+        provider: true,
         name: true,
       },
     });
 
-    const lifetimeXp = dbUser?.xp ?? 0;
+    if (!dbUser || isDemoAccountDisabled(dbUser)) {
+      return unauthenticatedResponse();
+    }
+
+    const lifetimeXp = dbUser.xp ?? 0;
     const levelInfo = calculateLevelFromLifetimeXp(lifetimeXp);
 
     return NextResponse.json(
       {
         user: {
           id: u.id,
-          name: dbUser?.name ?? u.name,
+          name: dbUser.name ?? u.name,
           email: u.email,
-          role: dbUser?.role ?? u.role,
-          country: dbUser?.country ?? u.country,
-          college: dbUser?.college ?? u.college,
-          department: dbUser?.department ?? u.department,
-          currentYear: dbUser?.currentYear ?? u.currentYear,
-          phone: dbUser?.phone ?? u.phone ?? "",
-          image: dbUser?.image ?? u.image ?? null,
+          role: dbUser.role ?? u.role,
+          country: dbUser.country ?? u.country,
+          college: dbUser.college ?? u.college,
+          department: dbUser.department ?? u.department,
+          currentYear: dbUser.currentYear ?? u.currentYear,
+          phone: dbUser.phone ?? u.phone ?? "",
+          image: dbUser.image ?? u.image ?? null,
           xp: lifetimeXp,
           level: levelInfo.level,
           levelProgressXp: levelInfo.levelProgressXp,
           targetXp: levelInfo.targetXp,
-          provider: u.provider,
+          provider: dbUser.provider ?? u.provider,
           googleId: u.googleId,
           emailVerified: u.emailVerified,
         },

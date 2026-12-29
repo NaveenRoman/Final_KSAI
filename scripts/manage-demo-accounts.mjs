@@ -151,23 +151,67 @@ function selectTargetAccounts(flags) {
   return DEMO_ACCOUNTS;
 }
 
-function assertSafeEnvironment(command, flags) {
-  const isProd =
-    process.env.VERCEL_ENV === "production" ||
-    (process.env.NODE_ENV === "production" && !flags.allowProduction);
+function isRemotePostgresUrl(url) {
+  if (!url || (!url.startsWith("postgres://") && !url.startsWith("postgresql://"))) {
+    return false;
+  }
+  try {
+    const parsed = new URL(url);
+    const host = (parsed.hostname || "").toLowerCase();
+    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
+  } catch {
+    return true;
+  }
+}
 
-  if (command !== "status" && isProd && !flags.allowProduction) {
+function isManagedDemoProvider(provider) {
+  return provider === DEMO_PROVIDER_ACTIVE || provider === DEMO_PROVIDER_DISABLED;
+}
+
+function assertDemoOwnership(user, spec) {
+  if (!DEMO_EMAIL_ALLOWLIST.has(spec.email) || !DEMO_EMAIL_ALLOWLIST.has(user.email)) {
+    throw new Error(`Allowlist guard triggered for ${spec.email}`);
+  }
+  if (!isManagedDemoProvider(user.provider)) {
     throw new Error(
-      "Safety guard: refusing to mutate demo accounts in a production environment without explicit --allow-production flag."
+      `Ownership guard: refusing to modify '${spec.email}' because provider='${user.provider}' is not a managed demo account.`
     );
   }
 }
 
+function assertSafeEnvironment(command, flags) {
+  const isProd =
+    process.env.VERCEL_ENV === "production" ||
+    process.env.NODE_ENV === "production" ||
+    isRemotePostgresUrl(process.env.DATABASE_URL);
+
+  if (command !== "status" && isProd && !flags.allowProduction) {
+    throw new Error(
+      "Safety guard: refusing to mutate demo accounts against a production or remote PostgreSQL environment without explicit --allow-production flag."
+    );
+  }
+}
+
+function resolveRealCandidate(targetPath) {
+  const missing = [];
+  let current = path.resolve(targetPath);
+  while (!fs.existsSync(current)) {
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    missing.unshift(path.basename(current));
+    current = parent;
+  }
+  const realBase = fs.existsSync(current) ? fs.realpathSync(current) : current;
+  return path.join(realBase, ...missing);
+}
+
 function assertNotInsideTrackedRepoPath(outPath) {
-  const rel = path.relative(repoRoot, outPath);
-  const base = path.basename(outPath);
+  const realRepo = fs.realpathSync(repoRoot);
+  const realOut = resolveRealCandidate(outPath);
+  const rel = path.relative(realRepo, realOut);
+  const base = path.basename(realOut);
   const isInsideRepo = rel && !rel.startsWith("..") && !path.isAbsolute(rel);
-  if (isInsideRepo && !base.startsWith("demo-credentials")) {
+  if (isInsideRepo && !base.startsWith("demo-credentials") && !base.startsWith("demo_credentials")) {
     throw new Error(
       `Safety guard: --output inside the repo must be named demo-credentials* (gitignored), or use a path outside the repo.`
     );
@@ -257,28 +301,30 @@ async function cmdCreate(prisma, flags) {
     const plainPassword = generateDemoPassword(24);
     const passwordHash = await bcrypt.hash(plainPassword, 10);
 
-    const user = await prisma.user.create({
-      data: {
-        name: spec.displayName,
-        email: spec.email,
-        emailVerified: true, // Provisioned directly by authorized operator for reserved @example.test
-        passwordHash,
-        role: spec.role,
-        provider: DEMO_PROVIDER_ACTIVE,
-        college: college.name,
-        department: department.name,
-        collegeId: college.id,
-        departmentId: department.id,
-      },
-    });
+    await prisma.$transaction(async (tx) => {
+      const user = await tx.user.create({
+        data: {
+          name: spec.displayName,
+          email: spec.email,
+          emailVerified: true, // Provisioned directly by authorized operator for reserved @example.test
+          passwordHash,
+          role: spec.role,
+          provider: DEMO_PROVIDER_ACTIVE,
+          college: college.name,
+          department: department.name,
+          collegeId: college.id,
+          departmentId: department.id,
+        },
+      });
 
-    await prisma.account.create({
-      data: {
-        userId: user.id,
-        accountId: user.id,
-        providerId: "credential",
-        password: passwordHash,
-      },
+      await tx.account.create({
+        data: {
+          userId: user.id,
+          accountId: user.id,
+          providerId: "credential",
+          password: passwordHash,
+        },
+      });
     });
 
     createdCredentials.push({
@@ -302,10 +348,13 @@ async function cmdCreate(prisma, flags) {
     return;
   }
 
-  printOnceTable(createdCredentials, "NEW DEMO CREDENTIALS");
   if (createdCredentials.length > 0 && flags.output) {
     writeCredentialReportIfRequested(flags.output, createdCredentials);
-    console.log(`One-time credential report written to: ${flags.output}`);
+    console.log(
+      `One-time credential report written to: ${flags.output} (plaintext omitted from stdout for safety).`
+    );
+  } else {
+    printOnceTable(createdCredentials, "NEW DEMO CREDENTIALS");
   }
   console.log(
     `Summary: created=${createdCredentials.length}, skipped_existing=${skipped.length}${skipped.length ? ` (${skipped.join(", ")})` : ""}`
@@ -314,6 +363,12 @@ async function cmdCreate(prisma, flags) {
 }
 
 async function cmdStatus(prisma, flags) {
+  const demoCollege = await prisma.college.findUnique({ where: { code: DEMO_COLLEGE.code } });
+  const demoDept = demoCollege
+    ? await prisma.department.findUnique({
+        where: { collegeId_code: { collegeId: demoCollege.id, code: DEMO_DEPARTMENT.code } },
+      })
+    : null;
   const rows = [];
   for (const spec of DEMO_ACCOUNTS) {
     const user = await prisma.user.findUnique({
@@ -329,6 +384,13 @@ async function cmdStatus(prisma, flags) {
         _count: { select: { sessions: true, subscriptions: true } },
       },
     });
+    const tenantIsolated = Boolean(
+      user &&
+        demoCollege &&
+        demoDept &&
+        user.collegeId === demoCollege.id &&
+        user.departmentId === demoDept.id
+    );
     rows.push({
       username: spec.username,
       email: spec.email,
@@ -338,8 +400,11 @@ async function cmdStatus(prisma, flags) {
         ? "MISSING"
         : user.provider === DEMO_PROVIDER_DISABLED
         ? "DISABLED"
+        : !isManagedDemoProvider(user.provider)
+        ? "UNMANAGED"
         : "ACTIVE",
       emailVerified: Boolean(user?.emailVerified),
+      tenantIsolated: user ? tenantIsolated : null,
       activeSessions: user?._count?.sessions || 0,
       subscriptions: user?._count?.subscriptions || 0,
     });
@@ -352,7 +417,7 @@ async function cmdStatus(prisma, flags) {
   console.log("\n=== Demo Account Status (No secrets displayed) ===");
   for (const r of rows) {
     console.log(
-      `${r.username.padEnd(13)} | ${r.email.padEnd(26)} | ${r.status.padEnd(8)} | role=${(r.role || "-").padEnd(7)} | verified=${r.emailVerified} | sessions=${r.activeSessions} | subs=${r.subscriptions}`
+      `${r.username.padEnd(13)} | ${r.email.padEnd(26)} | ${r.status.padEnd(9)} | role=${(r.role || "-").padEnd(7)} | verified=${r.emailVerified} | isolated=${String(r.tenantIsolated)} | sessions=${r.activeSessions} | subs=${r.subscriptions}`
     );
   }
   console.log("");
@@ -365,6 +430,7 @@ async function cmdSetDisabled(prisma, flags, disable) {
   for (const spec of targets) {
     const user = await prisma.user.findUnique({ where: { email: spec.email } });
     if (!user) continue;
+    assertDemoOwnership(user, spec);
 
     await prisma.user.update({
       where: { id: user.id },
@@ -398,36 +464,39 @@ async function cmdResetPassword(prisma, flags) {
   for (const spec of targets) {
     const user = await prisma.user.findUnique({ where: { email: spec.email } });
     if (!user) continue;
+    assertDemoOwnership(user, spec);
 
     const plainPassword = generateDemoPassword(24);
     const passwordHash = await bcrypt.hash(plainPassword, 10);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: { passwordHash },
-    });
-
-    const credAccount = await prisma.account.findFirst({
-      where: { userId: user.id, providerId: "credential" },
-    });
-    if (credAccount) {
-      await prisma.account.update({
-        where: { id: credAccount.id },
-        data: { password: passwordHash },
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: { passwordHash },
       });
-    } else {
-      await prisma.account.create({
-        data: {
-          userId: user.id,
-          accountId: user.id,
-          providerId: "credential",
-          password: passwordHash,
-        },
-      });
-    }
 
-    // Revoke all existing sessions so old password holders are logged out immediately
-    await prisma.session.deleteMany({ where: { userId: user.id } });
+      const credAccount = await tx.account.findFirst({
+        where: { userId: user.id, providerId: "credential" },
+      });
+      if (credAccount) {
+        await tx.account.update({
+          where: { id: credAccount.id },
+          data: { password: passwordHash },
+        });
+      } else {
+        await tx.account.create({
+          data: {
+            userId: user.id,
+            accountId: user.id,
+            providerId: "credential",
+            password: passwordHash,
+          },
+        });
+      }
+
+      // Revoke all existing sessions so old password holders are logged out immediately
+      await tx.session.deleteMany({ where: { userId: user.id } });
+    });
 
     rotated.push({
       username: spec.username,
@@ -442,10 +511,13 @@ async function cmdResetPassword(prisma, flags) {
     return;
   }
 
-  printOnceTable(rotated, "ROTATED DEMO CREDENTIALS");
   if (rotated.length > 0 && flags.output) {
     writeCredentialReportIfRequested(flags.output, rotated);
-    console.log(`One-time rotated credential report written to: ${flags.output}`);
+    console.log(
+      `One-time rotated credential report written to: ${flags.output} (plaintext omitted from stdout for safety).`
+    );
+  } else {
+    printOnceTable(rotated, "ROTATED DEMO CREDENTIALS");
   }
 }
 
@@ -459,6 +531,7 @@ async function cmdDelete(prisma, flags) {
   for (const spec of targets) {
     const user = await prisma.user.findUnique({ where: { email: spec.email } });
     if (!user) continue;
+    assertDemoOwnership(user, spec);
     await prisma.user.delete({ where: { id: user.id } });
     deleted.push(spec.username);
   }
@@ -473,6 +546,9 @@ async function cmdDelete(prisma, flags) {
 async function main() {
   const { command, flags } = parseArgs(process.argv);
   assertSafeEnvironment(command, flags);
+  if (flags.output) {
+    assertNotInsideTrackedRepoPath(flags.output);
+  }
 
   const prisma = new PrismaClient();
   try {

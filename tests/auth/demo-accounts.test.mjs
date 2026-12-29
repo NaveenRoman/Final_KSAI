@@ -29,9 +29,11 @@ const {
 const {
   MAX_LOGIN_FAILURES_PER_EMAIL,
   MAX_LOGIN_FAILURES_PER_IP,
+  _getRateLimitMapSizes,
   _resetLoginRateLimits,
   checkLoginRateLimit,
   clearLoginFailures,
+  extractClientIp,
   recordLoginFailure,
 } = await import(new URL("../../src/lib/auth-rate-limit.ts", import.meta.url).href);
 
@@ -75,11 +77,25 @@ function runCli(args, extraEnv = {}) {
 console.log("\n=== Secure 5-User Demo Account & Login Security Tests (Isolated Temp DB) ===");
 
 // Bootstrap schema in isolated temporary SQLite database
-execFileSync(
-  process.platform === "win32" ? "npx.cmd" : "npx",
-  ["prisma", "db", "push", "--skip-generate"],
-  { cwd: root, env: envWithTmpDb, stdio: "pipe", shell: process.platform === "win32" }
+const localPrismaBin = path.join(
+  root,
+  "node_modules/.bin",
+  process.platform === "win32" ? "prisma.cmd" : "prisma"
 );
+const prismaCmd = fs.existsSync(localPrismaBin)
+  ? localPrismaBin
+  : process.platform === "win32"
+  ? "npx.cmd"
+  : "npx";
+const prismaArgs = fs.existsSync(localPrismaBin)
+  ? ["db", "push", "--skip-generate"]
+  : ["prisma", "db", "push", "--skip-generate"];
+execFileSync(prismaCmd, prismaArgs, {
+  cwd: root,
+  env: envWithTmpDb,
+  stdio: "pipe",
+  shell: process.platform === "win32",
+});
 
 const prisma = new PrismaClient({ datasources: { db: { url: tmpDbUrl } } });
 
@@ -299,10 +315,95 @@ try {
     assert.equal(updated.accounts[0].password, updated.passwordHash);
   });
 
-  await test("CLI refuses targeting real accounts or mutating production without explicit flag", () => {
+  await test("CLI refuses targeting real accounts, unmanaged providers, or production/remote DBs", async () => {
     assert.throws(() => runCli(["disable", "--account", "admin@real-university.example"]));
     assert.throws(() => runCli(["delete", "--account", "ksai-demo-01"])); // missing --confirm-demo-only
     assert.throws(() => runCli(["create"], { VERCEL_ENV: "production" }));
+    assert.throws(() => runCli(["create"], { NODE_ENV: "production" }));
+    assert.throws(() =>
+      runCli(["create"], {
+        VERCEL_ENV: "",
+        NODE_ENV: "development",
+        DATABASE_URL: "postgresql://user:pass@ep-example.neon.tech/neondb?sslmode=require",
+      })
+    );
+    assert.throws(() =>
+      runCli(["create", "--output", path.join(root, "src/not-ignored.txt")])
+    );
+
+    // Ownership guard refuses deleting/disabling an allowlisted email whose provider is not demo-managed
+    const demo5 = await prisma.user.findUnique({ where: { email: "ksai-demo-05@example.test" } });
+    await prisma.user.update({ where: { id: demo5.id }, data: { provider: "CREDENTIALS" } });
+    try {
+      assert.throws(() => runCli(["disable", "--account", "ksai-demo-05"]));
+      assert.throws(() => runCli(["reset-password", "--account", "ksai-demo-05"]));
+      assert.throws(() => runCli(["delete", "--confirm-demo-only", "--account", "ksai-demo-05"]));
+    } finally {
+      await prisma.user.update({ where: { id: demo5.id }, data: { provider: DEMO_PROVIDER_ACTIVE } });
+    }
+  });
+
+  await test("CLI --output writes credentials to file and suppresses plaintext stdout", () => {
+    const outFile = path.join(tmpDir, "demo-credentials-rotated.txt");
+    const stdout = runCli(["reset-password", "--account", "ksai-demo-03", "--output", outFile]);
+    assert.ok(fs.existsSync(outFile), "Expected credential output file to be created");
+    const content = fs.readFileSync(outFile, "utf8");
+    const pwMatch = content.match(/password=(.+)/);
+    assert.ok(pwMatch && pwMatch[1].trim().length >= 24);
+    assert.ok(!stdout.includes(pwMatch[1].trim()), "Plaintext password must NOT be echoed to stdout when --output is used");
+  });
+
+  await test(".gitignore blocks all demo credential report patterns", () => {
+    for (const candidate of [
+      "demo-credentials.txt",
+      "demo-credentials-prod.txt",
+      "nested/demo-credentials.json",
+      "demo_credentials.txt",
+    ]) {
+      const ignored = execFileSync("git", ["check-ignore", "-q", candidate], {
+        cwd: root,
+        stdio: "ignore",
+      });
+      void ignored;
+    }
+  });
+
+  await test("Rate limiter avoids memory growth on clean checks and prefers trusted IP headers", () => {
+    _resetLoginRateLimits();
+    for (let i = 0; i < 50; i++) {
+      assert.equal(checkLoginRateLimit(`198.51.100.${i}`, `clean-${i}@example.test`, 1_000_000).allowed, true);
+    }
+    const sizes = _getRateLimitMapSizes();
+    assert.equal(sizes.emails, 0, "Clean checks must not allocate persistent email map entries");
+    assert.equal(sizes.ips, 0, "Clean checks must not allocate persistent IP map entries");
+
+    const spoofedReq = new Request("https://www.knowledgestreamai.com/api/auth/login", {
+      headers: {
+        "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+        "x-real-ip": "9.10.11.12",
+        "x-vercel-forwarded-for": "203.0.113.77",
+      },
+    });
+    assert.equal(extractClientIp(spoofedReq), "203.0.113.77");
+
+    const realIpReq = new Request("https://www.knowledgestreamai.com/api/auth/login", {
+      headers: {
+        "x-forwarded-for": "1.2.3.4, 5.6.7.8",
+        "x-real-ip": "9.10.11.12",
+      },
+    });
+    assert.equal(extractClientIp(realIpReq), "9.10.11.12");
+  });
+
+  await test("All auth entry points enforce disabled-demo protection", () => {
+    const authSrc = fs.readFileSync(path.join(root, "src/lib/auth.ts"), "utf8");
+    assert.ok(authSrc.includes("isDemoAccountDisabled(dbUser)"));
+    assert.ok(authSrc.includes('new APIError("FORBIDDEN"'));
+    const meSrc = fs.readFileSync(path.join(root, "src/app/api/auth/me/route.ts"), "utf8");
+    assert.ok(meSrc.includes("isDemoAccountDisabled(dbUser)"));
+    const resetSrc = fs.readFileSync(path.join(root, "src/app/api/auth/password/reset/route.ts"), "utf8");
+    assert.ok(resetSrc.includes("isDemoAccountDisabled(user)"));
+    assert.ok(resetSrc.includes("isDemoAccountEmail(user.email)"));
   });
 
   await test("Real production admin and student accounts remain completely untouched", async () => {
