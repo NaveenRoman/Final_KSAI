@@ -34,9 +34,11 @@ export interface SubscriptionStatusData {
   hasActiveSubscription: boolean;
   plan: "BASIC" | "PRO" | null;
   isAdmin?: boolean;
+  isDemoQa?: boolean;
   subscription?: {
     daysRemaining: number;
-    endDate: string;
+    endDate: string | null;
+    status?: string;
     [key: string]: unknown;
   } | null;
   features?: string[];
@@ -74,6 +76,8 @@ export interface CatalogCourse {
 
 export interface MyCoursesResponse {
   success?: boolean;
+  isDemoQa?: boolean;
+  allCoursesUnlocked?: boolean;
   enrollments?: Array<{
     id: string;
     courseId: string;

@@ -6,6 +6,8 @@ import { parseSessionToken } from "@/lib/auth-cookie";
 import { getUserActiveSubscription } from "@/lib/subscription-service";
 import { FREE_COURSE_TEST_MODE } from "@/lib/course-config";
 import { normalizeUserRole } from "@/lib/roles";
+import { isDemoAccountDisabled } from "@/lib/demo-accounts";
+import { isActiveDemoQaUserRecord } from "@/lib/demo-entitlement";
 
 export const dynamic = "force-dynamic";
 
@@ -67,7 +69,15 @@ export async function GET(req: Request) {
     const [dbUser, activeSub, enrollments] = await Promise.all([
       db.user.findUnique({
         where: { id: user.id },
-        select: { id: true, role: true },
+        select: {
+          id: true,
+          role: true,
+          email: true,
+          provider: true,
+          emailVerified: true,
+          collegeId: true,
+          departmentId: true,
+        },
       }),
       getUserActiveSubscription(user.id),
       db.enrollment.findMany({
@@ -77,13 +87,21 @@ export async function GET(req: Request) {
       }),
     ]);
 
-    const isAdmin = normalizeUserRole(dbUser?.role) === "SUPER_ADMIN";
+    if (!dbUser || isDemoAccountDisabled(dbUser)) {
+      return NextResponse.json(
+        { success: false, error: "Not authenticated", enrollments: [] },
+        { status: 401, headers: { "Cache-Control": "private, no-store" } }
+      );
+    }
+
+    const isAdmin = normalizeUserRole(dbUser.role) === "SUPER_ADMIN";
+    const isDemoQa = !isAdmin && (await isActiveDemoQaUserRecord(dbUser));
 
     // Resolve BASIC 1-month subject/course scope ONCE instead of per enrollment
     let trustedSubject: string | null = null;
     let trustedCourseIds: string[] = [];
 
-    if (!isAdmin && !FREE_COURSE_TEST_MODE && activeSub && activeSub.plan !== "PRO" && activeSub.durationMonths !== 4) {
+    if (!isAdmin && !isDemoQa && !FREE_COURSE_TEST_MODE && activeSub && activeSub.plan !== "PRO" && activeSub.durationMonths !== 4) {
       if (activeSub.orderId || activeSub.paymentId) {
         const paymentOrder = await db.paymentOrder.findFirst({
           where: {
@@ -127,7 +145,7 @@ export async function GET(req: Request) {
       let hasCourseAccess = false;
       let accessReason: string | null = null;
 
-      if (isAdmin || FREE_COURSE_TEST_MODE || enr.paidAmount > 0) {
+      if (isAdmin || isDemoQa || FREE_COURSE_TEST_MODE || enr.paidAmount > 0) {
         hasCourseAccess = true;
       } else if (!activeSub) {
         hasCourseAccess = false;
@@ -151,18 +169,29 @@ export async function GET(req: Request) {
         ...enr,
         hasCourseAccess,
         accessReason,
-        isSubscriptionActive: !!activeSub,
-        daysRemaining: activeSub?.daysRemaining ?? 0,
-        subscriptionStatus: activeSub ? "ACTIVE" : "EXPIRED",
-        planTier: activeSub?.plan ?? null,
+        isDemoQa,
+        isSubscriptionActive: isDemoQa || !!activeSub,
+        daysRemaining: isDemoQa ? 9999 : activeSub?.daysRemaining ?? 0,
+        subscriptionStatus: isDemoQa ? "DEMO_QA" : activeSub ? "ACTIVE" : "EXPIRED",
+        planTier: isDemoQa ? "PRO" : activeSub?.plan ?? null,
       };
     });
 
     return NextResponse.json(
       {
         success: true,
+        isDemoQa,
+        allCoursesUnlocked: isAdmin || isDemoQa || FREE_COURSE_TEST_MODE,
         enrollments: enrichedEnrollments,
-        subscription: activeSub
+        subscription: isDemoQa
+          ? {
+              plan: "PRO",
+              status: "DEMO_QA",
+              durationMonths: 0,
+              daysRemaining: 9999,
+              endDate: null,
+            }
+          : activeSub
           ? {
               plan: activeSub.plan,
               status: activeSub.status,

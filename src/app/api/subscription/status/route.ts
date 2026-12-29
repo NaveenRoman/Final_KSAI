@@ -6,6 +6,8 @@ import { parseSessionToken } from "@/lib/auth-cookie";
 import { getUserActiveSubscription, getStudentCourseProgress } from "@/lib/subscription-service";
 import { OFFICIAL_PLANS, PlanTier, calculateUpgradeSummary } from "@/lib/subscription-config";
 import { normalizeUserRole } from "@/lib/roles";
+import { isDemoAccountDisabled } from "@/lib/demo-accounts";
+import { isActiveDemoQaUserRecord } from "@/lib/demo-entitlement";
 
 export async function GET(req: Request) {
   try {
@@ -42,13 +44,28 @@ export async function GET(req: Request) {
     const [dbUser, activeSub, courseProgress] = await Promise.all([
       db.user.findUnique({
         where: { id: user.id },
-        select: { id: true, role: true },
+        select: {
+          id: true,
+          role: true,
+          email: true,
+          provider: true,
+          emailVerified: true,
+          collegeId: true,
+          departmentId: true,
+        },
       }),
       getUserActiveSubscription(user.id),
       getStudentCourseProgress(user.id).catch(() => null),
     ]);
 
-    const isAdmin = normalizeUserRole(dbUser?.role) === "SUPER_ADMIN";
+    if (!dbUser || isDemoAccountDisabled(dbUser)) {
+      return NextResponse.json(
+        { hasActiveSubscription: false, plan: null, subscription: null, features: [] },
+        { status: 200 }
+      );
+    }
+
+    const isAdmin = normalizeUserRole(dbUser.role) === "SUPER_ADMIN";
 
     if (isAdmin) {
       return NextResponse.json({
@@ -61,6 +78,26 @@ export async function GET(req: Request) {
           daysRemaining: 9999,
           startDate: new Date(),
           endDate: new Date(Date.now() + 1000 * 60 * 60 * 24 * 365),
+        },
+        features: OFFICIAL_PLANS.PRO.features,
+        courseProgress,
+        upgradeEligibility: false,
+      });
+    }
+
+    // Isolated Demo QA accounts get Pro testing entitlements without fake subscriptions/payments
+    if (await isActiveDemoQaUserRecord(dbUser)) {
+      return NextResponse.json({
+        hasActiveSubscription: true,
+        plan: "PRO",
+        isAdmin: false,
+        isDemoQa: true,
+        subscription: {
+          plan: "PRO",
+          status: "DEMO_QA",
+          daysRemaining: 9999,
+          startDate: null,
+          endDate: null,
         },
         features: OFFICIAL_PLANS.PRO.features,
         courseProgress,

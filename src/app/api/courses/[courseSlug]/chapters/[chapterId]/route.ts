@@ -7,6 +7,7 @@ import { getAuthoritativeProgression } from "@/lib/progression";
 import { getChapterUnlockStatus } from "@/lib/adaptive/unlock-service";
 import { loadChapterMarkdown } from "@/lib/course-content-loader";
 import { getCachedCurriculum } from "@/lib/curriculum-cache";
+import { isActiveDemoQaUser } from "@/lib/demo-entitlement";
 
 export const dynamic = "force-dynamic";
 
@@ -100,14 +101,15 @@ export async function GET(
       return NextResponse.json({ error: "Chapter not found" }, { status: 404 });
     }
 
-    // Parallelize enrollment check, progresses lookup, and unlock verification
-    const [enrollment, progresses, unlockStatus] = await Promise.all([
+    // Parallelize enrollment check, demo QA check, progresses lookup, and unlock verification
+    const [enrollment, isDemoQa, progresses, unlockStatus] = await Promise.all([
       db.enrollment.findFirst({
         where: {
           userId: user.id,
           courseId: course.id,
         },
       }),
+      isActiveDemoQaUser(user.id),
       db.chapterProgress.findMany({
         where: {
           userId: user.id,
@@ -120,6 +122,8 @@ export async function GET(
         chapterOrderOrId: currentChapter.orderNumber,
       }),
     ]);
+
+    const hasCourseEntitlement = Boolean(enrollment) || isDemoQa;
 
     if (!unlockStatus.isUnlocked) {
       return NextResponse.json(
@@ -146,7 +150,8 @@ export async function GET(
           courseTitle: course.title,
           courseSlug: course.language || courseSlug,
           courseId: course.id,
-          isEnrolled: !!enrollment,
+          isEnrolled: hasCourseEntitlement,
+          isDemoQa,
           userEmail: user.email,
           chapters: chapters.map((c: { id: string; title: string; orderNumber: number }) => ({
             id: c.id,
@@ -195,7 +200,8 @@ export async function GET(
       courseSlug: course.language || courseSlug,
       courseId: course.id,
       coursePrice: course.price,
-      isEnrolled: !!enrollment,
+      isEnrolled: hasCourseEntitlement,
+      isDemoQa,
       userEmail: user.email,
       hasQuiz: quizQuestions.length > 0,
       quizQuestions,

@@ -119,9 +119,11 @@ export function LeftSidebar({
   const [subscription, setSubscription] = useState<{
     hasActiveSubscription: boolean;
     plan: "BASIC" | "PRO" | null;
+    isDemoQa?: boolean;
     subscription?: {
       daysRemaining: number;
-      endDate: string;
+      endDate: string | null;
+      status?: string;
     } | null;
   } | null>(() => getSnapshotSubscription());
 
@@ -192,6 +194,7 @@ export function LeftSidebar({
 
   const activeProfile = userProfile || localProfile;
   const userRole = activeProfile?.role ?? "Student";
+  const isDemoQa = Boolean(subscription?.isDemoQa);
   const isPro = subscription?.plan === "PRO" || userRole === "Admin";
   const isBasic = subscription?.plan === "BASIC";
 
@@ -351,7 +354,9 @@ export function LeftSidebar({
             <div className="px-3 py-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] flex items-center justify-between gap-2 mb-1">
               <div className="min-w-0">
                 <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
-                  {isPro
+                  {isDemoQa
+                    ? "QA Sandbox (Pro)"
+                    : isPro
                     ? "Pro Plan"
                     : isBasic
                     ? `Basic (${subscription?.subscription?.daysRemaining ?? 0}d left)`
