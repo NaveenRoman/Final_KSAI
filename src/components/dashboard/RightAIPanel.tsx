@@ -35,8 +35,11 @@ export function RightAIPanel(_props: RightAIPanelProps) {
   useEffect(() => {
     let active = true;
     getCachedAuthMe().then(({ status, user }) => {
-      if (active && status === 200 && user) {
+      if (!active) return;
+      if (status === 200 && user) {
         setAuthUser(user);
+      } else if (status === 401 || !user) {
+        setAuthUser(null);
       }
     });
     return () => {
@@ -168,6 +171,7 @@ export function RightAIPanel(_props: RightAIPanelProps) {
     };
 
     if (prevUserIdRef.current !== currentUserId) {
+      // Immediately clear previous account's messages before restoring the new account's history
       const restored = loadForUser(currentUserId);
       if (restored && restored.length > 0) {
         setMessages(restored);

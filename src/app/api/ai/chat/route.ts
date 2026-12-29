@@ -68,18 +68,8 @@ function generateContextualFallbackResponse(
     return `### 💡 Suggestions to Improve Your ${language} Code:\n\n1. **Modularity**: Break down calculations and display logic into reusable functions or methods.\n2. **Input Flexibility**: Use dynamic user input (e.g., \`Scanner\` in Java, \`input()\` in Python, \`cin\` in C++) instead of hardcoded sample values.\n3. **Formatting**: Use structured formatting (like \`printf\` or \`String.format\`) for cleaner tabular output.`;
   }
 
-  // 5. Default contextual explanation (complete, accurate, language-specific syntax guidance)
-  const langLower = language.toLowerCase();
-  const starterSnippet =
-    langLower === "python"
-      ? `\`\`\`python\ndef main():\n    print("Hello from Python!")\n\nif __name__ == "__main__":\n    main()\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from Python!\n\`\`\``
-      : langLower === "cpp" || langLower === "c++"
-      ? `\`\`\`cpp\n#include <iostream>\nusing namespace std;\n\nint main() {\n    cout << "Hello from C++!" << endl;\n    return 0;\n}\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from C++!\n\`\`\``
-      : langLower === "c"
-      ? `\`\`\`c\n#include <stdio.h>\n\nint main(void) {\n    printf("Hello from C!\\n");\n    return 0;\n}\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from C!\n\`\`\``
-      : `\`\`\`java\npublic class Main {\n    public static void main(String[] args) {\n        System.out.println("Hello from Java!");\n    }\n}\n\`\`\`\n**Expected Output:**\n\`\`\`text\nHello from Java!\n\`\`\``;
-
-  return `I'm currently operating in offline mentor mode for **${language}** (${learningLevel.toUpperCase()} level), so I cannot reach the live AI model to generate a custom solution for **"${question}"**.\n\nHere is a complete, runnable **${language}** template you can build on:\n\n${starterSnippet}\n\nPlease retry in a moment or share the specific code/error you'd like reviewed.`;
+  // 5. Honest offline error when AI provider is unavailable (never substitute unrelated sample programs)
+  return `I'm currently unable to reach the live AI service to answer your **${language}** question (**"${question}"**).\n\nNo code was generated so I don't give you an unrelated or misleading example. Please retry in a moment, or check your connection and try again.`;
 }
 
 export async function POST(request: NextRequest) {

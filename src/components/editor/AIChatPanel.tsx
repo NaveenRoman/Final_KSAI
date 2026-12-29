@@ -87,8 +87,11 @@ export default function AIChatPanel() {
   useEffect(() => {
     let active = true;
     getCachedAuthMe().then(({ status, user }) => {
-      if (active && status === 200 && user?.id) {
+      if (!active) return;
+      if (status === 200 && user?.id) {
         setAuthUserId(user.id);
+      } else if (status === 401 || !user?.id) {
+        setAuthUserId(null);
       }
     });
     return () => {
