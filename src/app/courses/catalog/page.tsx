@@ -11,7 +11,7 @@ import {
   getCachedMyCourses,
   getSnapshotAuthMe,
 } from "@/lib/app-client-store";
-import { Sparkles, BookOpen, Star, Clock, ShieldCheck, CheckCircle, X, ArrowRight, Menu } from "lucide-react";
+import { Sparkles, BookOpen, Star, Clock, ShieldCheck, CheckCircle, X, ArrowRight, Menu, Bell } from "lucide-react";
 import { OFFICIAL_PLANS } from "@/lib/subscription-config";
 
 interface CourseCatalogItem {
@@ -89,7 +89,7 @@ const DEFAULT_PREVIEW_COURSE: CourseCatalogItem = {
   duration: "40 Hours",
   lessons: 32,
   rating: 4.95,
-  instructor: "Codenthra AI",
+  instructor: "KnowledgeStream AI",
 };
 
 export default function ExploreCoursesCatalogPage() {
@@ -330,15 +330,15 @@ export default function ExploreCoursesCatalogPage() {
                       </div>
 
                       {/* Footer specs & purchase triggers */}
-                      <div className="px-3.5 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-secondary)]">
-                        <div className="flex flex-col text-[9px] text-[var(--text-muted)] font-mono leading-tight">
+                      <div className="px-3.5 py-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-secondary)]">
+                        <div className="flex flex-col text-[9px] text-[var(--text-muted)] font-mono leading-tight min-w-0">
                           <span className="flex items-center gap-1 font-bold">
-                            <Clock size={11} className="text-[var(--text-muted)]" /> {course.lessons} Lessons
+                            <Clock size={11} className="text-[var(--text-muted)] shrink-0" /> {course.lessons} Lessons
                           </span>
-                          <span className="truncate max-w-[120px]">By {course.instructor}</span>
+                          <span className="truncate max-w-[140px]">By {(course.instructor || "KnowledgeStream AI").replace(/Codenthra AI/gi, "KnowledgeStream AI")}</span>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <span className="text-xs font-bold text-[var(--text-primary)] font-mono">
                             ₹{basicMonthlyRate}/month
                           </span>
@@ -399,7 +399,7 @@ export default function ExploreCoursesCatalogPage() {
                     category: "DATABASE ENGINEERING",
                     description: "Master Relational Databases, Complex SQL Queries, Indexing, Transactions (ACID), Normalization, and NoSQL Architecture.",
                     level: "INTERMEDIATE",
-                    instructor: "Codenthra AI",
+                    instructor: "KnowledgeStream AI",
                     thumbnail: "https://images.unsplash.com/photo-1544383835-bda2bc66a55d?q=80&w=800&auto=format&fit=crop",
                     lessons: 24,
                     price: "Coming Soon",
@@ -411,7 +411,7 @@ export default function ExploreCoursesCatalogPage() {
                     category: "CORE COMPUTER SCIENCE",
                     description: "Master Arrays, Linked Lists, Trees, Graphs, Dynamic Programming, and System Optimization with LeetCode Problem Solving.",
                     level: "BEGINNER TO ADVANCED",
-                    instructor: "Codenthra AI",
+                    instructor: "KnowledgeStream AI",
                     thumbnail: "https://images.unsplash.com/photo-1555066931-4365d14bab8c?q=80&w=800&auto=format&fit=crop",
                     lessons: 32,
                     price: "Coming Soon",
@@ -423,7 +423,7 @@ export default function ExploreCoursesCatalogPage() {
                     category: "ARTIFICIAL INTELLIGENCE",
                     description: "Hands-on ML with Python, Supervised & Unsupervised Learning, PyTorch, Model Deployment, and LLM Engineering.",
                     level: "ADVANCED",
-                    instructor: "Codenthra AI",
+                    instructor: "KnowledgeStream AI",
                     thumbnail: "https://images.unsplash.com/photo-1526374965328-7f61d4dc18c5?q=80&w=800&auto=format&fit=crop",
                     lessons: 30,
                     price: "Coming Soon",
@@ -435,7 +435,7 @@ export default function ExploreCoursesCatalogPage() {
                     category: "WEB DEVELOPMENT",
                     description: "Build production-ready web apps with Next.js, Node.js, Prisma ORM, WebSockets, TailwindCSS, and Cloud Deployment.",
                     level: "INTERMEDIATE",
-                    instructor: "Codenthra AI",
+                    instructor: "KnowledgeStream AI",
                     thumbnail: "https://images.unsplash.com/photo-1498050108023-c5249f4df085?q=80&w=800&auto=format&fit=crop",
                     lessons: 28,
                     price: "Coming Soon",
@@ -485,15 +485,15 @@ export default function ExploreCoursesCatalogPage() {
                       </div>
 
                       {/* Footer specs & purchase triggers */}
-                      <div className="px-3.5 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-secondary)]">
-                        <div className="flex flex-col text-[9px] text-[var(--text-muted)] font-mono leading-tight">
+                      <div className="px-3.5 py-2.5 border-t border-[var(--border-subtle)] flex flex-wrap items-center justify-between gap-2 bg-[var(--bg-secondary)]">
+                        <div className="flex flex-col text-[9px] text-[var(--text-muted)] font-mono leading-tight min-w-0">
                           <span className="flex items-center gap-1 font-bold">
-                            <Clock size={11} className="text-[var(--text-muted)]" /> {item.lessons} Lessons
+                            <Clock size={11} className="text-[var(--text-muted)] shrink-0" /> {item.lessons} Lessons
                           </span>
-                          <span className="truncate max-w-[120px]">By {item.instructor}</span>
+                          <span className="truncate max-w-[140px]">By {item.instructor}</span>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
                           <span className="text-xs font-bold text-[var(--text-secondary)] font-mono">
                             {item.price}
                           </span>
@@ -507,7 +507,7 @@ export default function ExploreCoursesCatalogPage() {
                                 return next;
                               });
                             }}
-                            className={`px-4 py-2 rounded-xl text-xs font-bold text-white transition-all shadow-md shadow-blue-500/15 flex items-center gap-1 cursor-pointer ${
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold text-white transition-all shadow-md shadow-blue-500/15 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
                               isNotified
                                 ? "bg-gradient-to-r from-emerald-500 to-teal-500 hover:opacity-95"
                                 : "bg-gradient-to-r from-blue-600 via-purple-600 to-cyan-500 hover:opacity-95"
@@ -515,13 +515,13 @@ export default function ExploreCoursesCatalogPage() {
                           >
                             {isNotified ? (
                               <>
-                                <CheckCircle size={12} />
-                                Notified
+                                <CheckCircle size={12} aria-hidden="true" className="shrink-0" />
+                                <span>Notified</span>
                               </>
                             ) : (
                               <>
-                                <Sparkles size={12} className="animate-pulse" />
-                                Pre-Register 🔔
+                                <Bell size={12} aria-hidden="true" className="shrink-0" />
+                                <span>Pre-Register</span>
                               </>
                             )}
                           </button>

@@ -296,7 +296,7 @@ export function buildDictatorGenerationPrompt(params: {
 
     const languageRules =
         displayLang === "Java"
-            ? "- Java: MUST compile cleanly as a single `Main.java` file via `javac Main.java`. `Main` MUST be the ONLY `public` top-level type (`public class Main` with `public static void main(String[] args)`). All other top-level helper classes, abstract classes, interfaces, enums, records, and annotations MUST be package-private (NO `public` modifier — never write `public interface Foo`, `public class Helper`, `public enum Status`, or `public record Pair` at top level). No package declarations. Only standard JDK imports (`java.util.*`, `java.io.*`, `java.util.concurrent.*`). Nested types, methods, and constructors inside `Main` or helper types may remain `public`."
+            ? "- Java: MUST compile cleanly as a single `Main.java` file via `javac Main.java`. `Main` MUST be the ONLY `public` top-level type (`public class Main` with `public static void main(String[] args)`). All other top-level helper classes, abstract classes, interfaces, enums, records, and annotations MUST be package-private (NO `public` modifier — never write `public interface Foo`, `public class Helper`, `public enum Status`, or `public record Pair` at top level). No package declarations. Only standard JDK imports (`java.util.*`, `java.io.*`, `java.util.concurrent.*`). Nested types, methods, and constructors inside `Main` or helper types may remain `public`. STRICT TEACHING ORDER: (1) package declaration if any (none here), (2) ALL `import` statements MUST be placed in Step 1 before ANY class/interface/enum/record declaration — NEVER place an `import` after a top-level class declaration, (3) class/type declarations, (4) fields and constructors, (5) methods and implementation, (6) `main` execution and verification."
             : displayLang === "Python"
             ? "- Python 3: Clean idiomatic Python with `def main():` and `if __name__ == '__main__': main()`. Use only standard library modules."
             : displayLang === "C++"
@@ -876,6 +876,180 @@ function replaceStrippedPublicTypeText(
 }
 
 /**
+ * Checks whether a single Java code line (outside comments/strings/text blocks) is an import statement.
+ * Java never permits `import` inside classes or methods, so any real import line found after a type
+ * declaration is misplaced and must be hoisted to the top.
+ */
+function lineHasJavaImport(line: string): boolean {
+    return /^\s*import\s+(?:static\s+)?[A-Za-z_$][A-Za-z0-9_$.]*\s*(?:\.\s*\*)?\s*;\s*(?:\/\/.*)?$/.test(line);
+}
+
+function lineHasTopLevelJavaTypeDecl(line: string, braceDepth: number): boolean {
+    if (braceDepth !== 0) return false;
+    const stripped = line.replace(/^\s*(?:(?:public|abstract|final|sealed|non-sealed|strictfp|static)\s+)*/, "");
+    return /^(?:@interface|interface|class|enum|record)\s+[A-Za-z_$][A-Za-z0-9_$]*/.test(stripped);
+}
+
+/**
+ * Moves any stray top-level `import` statements above the first top-level type declaration
+ * while keeping any `package` declaration at the very top. Ignores comments, strings,
+ * text blocks, and nested lines (braceDepth > 0).
+ */
+export function normalizeJavaImportOrder(code: string): string {
+    const normalized = (code || "").replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const lines = normalized.split("\n");
+    const packageLines: string[] = [];
+    const importLines: string[] = [];
+    const restLines: string[] = [];
+    const seenImports = new Set<string>();
+
+    let braceDepth = 0;
+    let inBlockComment = false;
+    let inTextBlock = false;
+    let sawTypeDecl = false;
+    let importAfterType = false;
+
+    for (const line of lines) {
+        const trimmed = line.trim();
+
+        // Update block/textblock/brace state for subsequent lines
+        let startsAtTopLevel = braceDepth === 0 && !inBlockComment && !inTextBlock;
+
+        if (startsAtTopLevel && /^\s*package\s+[A-Za-z_$][A-Za-z0-9_$.]*\s*;/.test(line)) {
+            packageLines.push(line);
+        } else if (!inBlockComment && !inTextBlock && lineHasJavaImport(line)) {
+            if (sawTypeDecl) importAfterType = true;
+            const key = trimmed.replace(/\s+/g, " ");
+            if (!seenImports.has(key)) {
+                seenImports.add(key);
+                importLines.push(trimmed);
+            }
+        } else {
+            if (startsAtTopLevel && lineHasTopLevelJavaTypeDecl(line, 0)) {
+                sawTypeDecl = true;
+            }
+            restLines.push(line);
+        }
+
+        // Advance lexer state across characters of this line
+        let inString = false;
+        let inChar = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            const next = i + 1 < line.length ? line[i + 1] : "";
+            const next2 = i + 2 < line.length ? line[i + 2] : "";
+
+            if (inBlockComment) {
+                if (ch === "*" && next === "/") {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (inTextBlock) {
+                if (ch === "\\") {
+                    i++;
+                    continue;
+                }
+                if (ch === '"' && next === '"' && next2 === '"') {
+                    inTextBlock = false;
+                    i += 2;
+                }
+                continue;
+            }
+            if (inString) {
+                if (ch === "\\") {
+                    i++;
+                    continue;
+                }
+                if (ch === '"') inString = false;
+                continue;
+            }
+            if (inChar) {
+                if (ch === "\\") {
+                    i++;
+                    continue;
+                }
+                if (ch === "'") inChar = false;
+                continue;
+            }
+            if (ch === "/" && next === "/") break;
+            if (ch === "/" && next === "*") {
+                inBlockComment = true;
+                i++;
+                continue;
+            }
+            if (ch === '"' && next === '"' && next2 === '"') {
+                inTextBlock = true;
+                i += 2;
+                continue;
+            }
+            if (ch === '"') {
+                inString = true;
+                continue;
+            }
+            if (ch === "'") {
+                inChar = true;
+                continue;
+            }
+            if (ch === "{") braceDepth++;
+            else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+        }
+    }
+
+    if (!importAfterType) {
+        return normalized;
+    }
+
+    // Trim leading blank lines from restLines so spacing stays clean
+    while (restLines.length > 0 && restLines[0].trim() === "") {
+        restLines.shift();
+    }
+
+    const sections: string[] = [];
+    if (packageLines.length > 0) sections.push(packageLines.join("\n"));
+    if (importLines.length > 0) sections.push(importLines.join("\n"));
+    if (restLines.length > 0) sections.push(restLines.join("\n"));
+    return sections.join("\n\n");
+}
+
+/**
+ * Returns true if any step places a top-level Java `import` statement after
+ * a top-level type declaration (class, interface, @interface, enum, record).
+ */
+export function hasJavaImportAfterClassInSteps(
+    steps: Array<{ stepCode?: string; code?: string }>
+): boolean {
+    let sawTopLevelType = false;
+    let braceDepth = 0;
+
+    for (const step of steps) {
+        const chunk = typeof step.stepCode === "string" && step.stepCode.length > 0
+            ? step.stepCode
+            : typeof step.code === "string"
+            ? step.code
+            : "";
+        const lines = chunk.replace(/\r\n/g, "\n").split("\n");
+        for (const line of lines) {
+            if (lineHasJavaImport(line) && sawTopLevelType) {
+                return true;
+            }
+            if (lineHasTopLevelJavaTypeDecl(line, braceDepth)) {
+                sawTopLevelType = true;
+            }
+            const scrubbed = line
+                .replace(/\/\/.*$/, "")
+                .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, "");
+            for (const ch of scrubbed) {
+                if (ch === "{") braceDepth++;
+                else if (ch === "}") braceDepth = Math.max(0, braceDepth - 1);
+            }
+        }
+    }
+    return false;
+}
+
+/**
  * Validates and normalizes a Dictator plan payload returned by Django or Gemini.
  */
 export function normalizeAndValidateDictatorPlan(
@@ -946,9 +1120,9 @@ export function normalizeAndValidateDictatorPlan(
         }
     }
 
-    // Basic language sanity check for Java + normalize accidental public top-level non-Main types
+    // Basic language sanity check for Java + normalize public top-level types & import ordering
     if (displayLang === "Java") {
-        finalCode = normalizeJavaSingleFilePublicTypes(finalCode);
+        finalCode = normalizeJavaImportOrder(normalizeJavaSingleFilePublicTypes(finalCode));
         if (!/\bclass\s+Main\b/.test(finalCode)) {
             return { valid: false, reason: "Generated Java code is missing class Main." };
         }
@@ -1034,13 +1208,26 @@ export function normalizeAndValidateDictatorPlan(
         return { valid: false, reason: "Unable to build teaching steps from generated code." };
     }
 
+    // Issue 3: Never allow Java `import` statements after a top-level class/type declaration
+    if (displayLang === "Java") {
+        const stepLastCode = steps[steps.length - 1].code || finalCode;
+        const orderedCode = normalizeJavaImportOrder(normalizeJavaSingleFilePublicTypes(stepLastCode));
+        if (hasJavaImportAfterClassInSteps(steps) || orderedCode !== stepLastCode) {
+            finalCode = orderedCode;
+            steps = splitCodeIntoProgressiveSteps(orderedCode, language, project, mode, requirements);
+            if (steps.length === 0) {
+                return { valid: false, reason: "Unable to re-order Java teaching steps." };
+            }
+        }
+    }
+
     const completeCode = steps[steps.length - 1].code || finalCode;
     const files =
         Array.isArray(raw.files) && raw.files.length > 0
             ? raw.files.map((f: any, idx: number) => {
                   let content = idx === 0 && !f?.content ? completeCode : String(f?.content || "");
                   if (displayLang === "Java" && (idx === 0 || String(f?.name || "") === "Main.java")) {
-                      content = normalizeJavaSingleFilePublicTypes(content);
+                      content = normalizeJavaImportOrder(normalizeJavaSingleFilePublicTypes(content));
                   }
                   return {
                       name: String(f?.name || (idx === 0 ? primaryFile : `file_${idx + 1}.txt`)),

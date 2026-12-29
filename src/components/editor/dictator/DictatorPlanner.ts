@@ -8,6 +8,17 @@ import {
     type DictatorModeKey,
 } from "@/lib/ai/dictator-modes";
 
+export class DictatorRequestError extends Error {
+    status: number;
+    retryable: boolean;
+    constructor(message: string, status: number = 0, retryable: boolean = false) {
+        super(message);
+        this.name = "DictatorRequestError";
+        this.status = status;
+        this.retryable = retryable;
+    }
+}
+
 export interface DictatorStep {
     step: number;
     title: string;
@@ -192,7 +203,13 @@ export async function fetchDictatorPlan(
         const message =
             data?.message ||
             `Failed to generate Dictator plan for ${modeSpec.categoryLabel} ${modeSpec.levelLabel} (HTTP ${res.status}).`;
-        throw new Error(message);
+        const retryable =
+            res.status === 429 ||
+            res.status === 502 ||
+            res.status === 503 ||
+            res.status === 504 ||
+            /timed?\s*out/i.test(message);
+        throw new DictatorRequestError(message, res.status, retryable);
     }
 
     const rawSteps = data?.steps || data?.data?.steps || [];
