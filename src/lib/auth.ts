@@ -32,11 +32,11 @@ export const auth = betterAuth({
       college: { type: "string", required: false },
       department: { type: "string", required: false },
       currentYear: { type: "string", required: false },
-      role: { type: "string", required: false, defaultValue: "Student" },
+      role: { type: "string", required: false, defaultValue: "Student", input: false },
       country: { type: "string", required: false, defaultValue: "United States" },
-      provider: { type: "string", required: false, defaultValue: "CREDENTIALS" },
-      googleId: { type: "string", required: false },
-      passwordHash: { type: "string", required: false },
+      provider: { type: "string", required: false, defaultValue: "CREDENTIALS", input: false },
+      googleId: { type: "string", required: false, input: false },
+      passwordHash: { type: "string", required: false, input: false },
     },
   },
   session: {
@@ -69,9 +69,13 @@ export const auth = betterAuth({
     user: {
       update: {
         before: async (user) => {
-          // Security safeguard: Never downgrade or alter user roles during OAuth linking/sync
+          // Security safeguard: Never downgrade or alter user roles via Better Auth update-user
           if ("role" in user) {
             delete user.role;
+          }
+          // Security safeguard: Never alter account/demo ownership provider marker via Better Auth update-user
+          if ("provider" in user) {
+            delete user.provider;
           }
           // Security safeguard: Never overwrite or clear existing passwords during OAuth linking/sync
           if ("passwordHash" in user) {

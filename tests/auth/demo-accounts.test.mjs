@@ -328,6 +328,20 @@ try {
       })
     );
     assert.throws(() =>
+      runCli(["create"], {
+        VERCEL_ENV: "",
+        NODE_ENV: "development",
+        DIRECT_URL: "postgresql://user:pass@ep-example.neon.tech/neondb?sslmode=require",
+      })
+    );
+    assert.throws(() =>
+      runCli(["create"], {
+        VERCEL_ENV: "",
+        NODE_ENV: "development",
+        DATABASE_URL: "not-a-valid-db-url",
+      })
+    );
+    assert.throws(() =>
       runCli(["create", "--output", path.join(root, "src/not-ignored.txt")])
     );
 
@@ -343,7 +357,83 @@ try {
     }
   });
 
-  await test("CLI --output writes credentials to file and suppresses plaintext stdout", () => {
+  await test("CLI guards .env auto-load remote PostgreSQL URL even when process.env.DATABASE_URL is unset", () => {
+    const fakeRepo = fs.mkdtempSync(path.join(os.tmpdir(), "ksai-env-guard-"));
+    try {
+      fs.mkdirSync(path.join(fakeRepo, "scripts"), { recursive: true });
+      fs.mkdirSync(path.join(fakeRepo, "src/lib"), { recursive: true });
+      fs.copyFileSync(cliPath, path.join(fakeRepo, "scripts/manage-demo-accounts.mjs"));
+      fs.copyFileSync(
+        path.join(root, "src/lib/demo-accounts.json"),
+        path.join(fakeRepo, "src/lib/demo-accounts.json")
+      );
+      fs.writeFileSync(
+        path.join(fakeRepo, ".env"),
+        'DATABASE_URL="postgresql://user:secret@ep-prod.neon.tech/neondb?sslmode=require"\n',
+        "utf8"
+      );
+
+      const cleanEnv = { ...process.env };
+      delete cleanEnv.DATABASE_URL;
+      delete cleanEnv.DIRECT_URL;
+      cleanEnv.VERCEL_ENV = "";
+      cleanEnv.NODE_ENV = "development";
+
+      let stderr = "";
+      let failed = false;
+      try {
+        execFileSync(
+          process.execPath,
+          [path.join(fakeRepo, "scripts/manage-demo-accounts.mjs"), "create", "--all"],
+          { cwd: fakeRepo, env: cleanEnv, encoding: "utf8", stdio: "pipe" }
+        );
+      } catch (err) {
+        failed = true;
+        stderr = (err.stderr || "").toString();
+      }
+      assert.equal(failed, true, "CLI must refuse remote PostgreSQL from .env even without process.env.DATABASE_URL");
+      assert.ok(!stderr.includes("secret"), "Error output must never leak DB credentials");
+      assert.ok(!stderr.includes("ep-prod.neon.tech"), "Error output must never leak DB hostname");
+    } finally {
+      fs.rmSync(fakeRepo, { recursive: true, force: true });
+    }
+  });
+
+  await test("CLI enforces explicit command, flag values, explicit targets, and tenant-last creation", async () => {
+    assert.throws(() => runCli([]));
+    assert.throws(() => runCli(["--unknown-flag"]));
+    assert.throws(() => runCli(["create", "--account"]));
+    assert.throws(() => runCli(["create", "--output"]));
+    assert.throws(() => runCli(["create", "--account", "--all"]));
+    assert.throws(() => runCli(["disable"]));
+    assert.throws(() => runCli(["enable"]));
+    assert.throws(() => runCli(["delete", "--confirm-demo-only"]));
+    assert.throws(() => runCli(["disable", "--account", "ksai-demo-01", "--all"]));
+
+    // --help exits 0 without touching DB
+    const helpOut = runCli(["--help"]);
+    assert.ok(helpOut.includes("Usage: node scripts/manage-demo-accounts.mjs"));
+
+    // Invalid --account fails before creating demo tenant in a fresh DB
+    const freshDbPath = path.join(tmpDir, "fresh-no-tenant.db");
+    const freshDbUrl = `file:${freshDbPath.replace(/\\/g, "/")}`;
+    execFileSync(prismaCmd, prismaArgs, {
+      cwd: root,
+      env: { ...envWithTmpDb, DATABASE_URL: freshDbUrl },
+      stdio: "pipe",
+      shell: process.platform === "win32",
+    });
+    assert.throws(() => runCli(["create", "--account", "not-a-demo"], { DATABASE_URL: freshDbUrl }));
+    const freshPrisma = new PrismaClient({ datasources: { db: { url: freshDbUrl } } });
+    try {
+      const demoCollegeCount = await freshPrisma.college.count({ where: { code: "KSAI-DEMO" } });
+      assert.equal(demoCollegeCount, 0, "Invalid --account must NOT create KSAI-DEMO tenant");
+    } finally {
+      await freshPrisma.$disconnect();
+    }
+  });
+
+  await test("CLI --output suppresses plaintext stdout in both text and --json modes", () => {
     const outFile = path.join(tmpDir, "demo-credentials-rotated.txt");
     const stdout = runCli(["reset-password", "--account", "ksai-demo-03", "--output", outFile]);
     assert.ok(fs.existsSync(outFile), "Expected credential output file to be created");
@@ -351,6 +441,64 @@ try {
     const pwMatch = content.match(/password=(.+)/);
     assert.ok(pwMatch && pwMatch[1].trim().length >= 24);
     assert.ok(!stdout.includes(pwMatch[1].trim()), "Plaintext password must NOT be echoed to stdout when --output is used");
+
+    const outFileJson = path.join(tmpDir, "demo-credentials-rotated-json.txt");
+    const jsonStdout = runCli([
+      "reset-password",
+      "--account",
+      "ksai-demo-03",
+      "--output",
+      outFileJson,
+      "--json",
+    ]);
+    const parsed = JSON.parse(jsonStdout);
+    assert.equal(parsed.credentialsOmitted, true);
+    assert.equal("credentials" in parsed, false, "--json with --output must omit credentials array");
+    const jsonFilePw = fs.readFileSync(outFileJson, "utf8").match(/password=(.+)/)[1].trim();
+    assert.ok(!jsonStdout.includes(jsonFilePw), "--json stdout must NOT contain plaintext password when --output is used");
+  });
+
+  await test("Better Auth marks role, provider, googleId, and passwordHash immutable (input: false)", () => {
+    const authSrc = fs.readFileSync(path.join(root, "src/lib/auth.ts"), "utf8");
+    for (const field of ["role", "provider", "googleId", "passwordHash"]) {
+      const re = new RegExp(`${field}:\\s*\\{[^}]*input:\\s*false[^}]*\\}`);
+      assert.ok(re.test(authSrc), `Expected ${field} to set input: false in src/lib/auth.ts`);
+    }
+    assert.ok(authSrc.includes('if ("provider" in user)'), "user.update.before must also strip provider");
+    assert.ok(authSrc.includes("delete user.provider"), "user.update.before must delete provider");
+
+    // Verify signup route persists immutable fields via db.user.update instead of auth.api.signUpEmail body
+    const signupSrc = fs.readFileSync(path.join(root, "src/app/api/auth/signup/route.ts"), "utf8");
+    const signUpCall = signupSrc.slice(
+      signupSrc.indexOf("auth.api.signUpEmail"),
+      signupSrc.indexOf("if (!sessionResponse.ok)")
+    );
+    for (const field of ["role:", "provider:", "googleId:", "passwordHash"]) {
+      assert.ok(!signUpCall.includes(field), `signup/route.ts must not pass ${field} into signUpEmail body`);
+    }
+    assert.ok(signupSrc.includes("db.user.update("), "signup/route.ts must persist immutable fields via db.user.update");
+  });
+
+  await test("Catch-all route blocks direct POST /api/auth/sign-in/email rate-limit bypass", async () => {
+    const catchAllSrc = fs.readFileSync(path.join(root, "src/app/api/auth/[...all]/route.ts"), "utf8");
+    assert.ok(catchAllSrc.includes("/sign-in/email"));
+    assert.ok(catchAllSrc.includes("status: 403"));
+    assert.ok(catchAllSrc.includes("/api/auth/login"));
+
+    // Verify login route rejects non-string credentials and logs resolved clientIp
+    const loginSrc = fs.readFileSync(path.join(root, "src/app/api/auth/login/route.ts"), "utf8");
+    assert.ok(loginSrc.includes('typeof email !== "string"'));
+    assert.ok(loginSrc.includes('typeof password !== "string"'));
+    assert.ok(loginSrc.includes("ip: clientIp"));
+  });
+
+  await test("Shared demo-accounts.json is single source of truth without CLI drift", () => {
+    const cliSrc = fs.readFileSync(cliPath, "utf8");
+    const tsSrc = fs.readFileSync(path.join(root, "src/lib/demo-accounts.ts"), "utf8");
+    assert.ok(cliSrc.includes("demo-accounts.json"), "CLI must load shared demo-accounts.json");
+    assert.ok(tsSrc.includes("demo-accounts.json"), "demo-accounts.ts must import shared demo-accounts.json");
+    assert.ok(cliSrc.includes("prisma.$transaction"), "CLI mutations must use prisma.$transaction");
+    assert.ok(cliSrc.includes("lstatSync"), "CLI output path guard must check symlinks via lstatSync");
   });
 
   await test(".gitignore blocks all demo credential report patterns", () => {

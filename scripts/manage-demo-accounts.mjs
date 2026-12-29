@@ -2,22 +2,37 @@
  * KnowledgeStream AI — Secure 5-User Demo Account Manager CLI
  *
  * Usage:
- *   node scripts/manage-demo-accounts.mjs create [--output <path>] [--allow-production]
- *   node scripts/manage-demo-accounts.mjs status
- *   node scripts/manage-demo-accounts.mjs disable [--account ksai-demo-01 | --all]
- *   node scripts/manage-demo-accounts.mjs enable  [--account ksai-demo-01 | --all]
- *   node scripts/manage-demo-accounts.mjs reset-password [--account ksai-demo-01 | --all] [--output <path>]
- *   node scripts/manage-demo-accounts.mjs delete --confirm-demo-only [--account ksai-demo-01 | --all]
+ *   node scripts/manage-demo-accounts.mjs <command> [options]
+ *
+ * Commands (explicit command required):
+ *   create         [--account <id> | --all] [--output <path>] [--allow-production] [--json]
+ *   status         [--json]
+ *   disable        (--account <id> | --all) [--allow-production] [--json]
+ *   enable         (--account <id> | --all) [--allow-production] [--json]
+ *   reset-password (--account <id> | --all) [--output <path>] [--allow-production] [--json]
+ *   delete         --confirm-demo-only (--account <id> | --all) [--allow-production] [--json]
+ *
+ * Cleanup / Rollback:
+ *   1. Disable immediately:  node scripts/manage-demo-accounts.mjs disable --all
+ *   2. Delete all 5 users:   node scripts/manage-demo-accounts.mjs delete --confirm-demo-only --all
+ *   3. Optional tenant cleanup (only after confirming 0 users remain under KSAI-DEMO / DEMO-QA):
+ *        DELETE FROM "Department" WHERE code = 'DEMO-QA'
+ *          AND "collegeId" IN (SELECT id FROM "College" WHERE code = 'KSAI-DEMO');
+ *        DELETE FROM "College" WHERE code = 'KSAI-DEMO';
+ *   4. Delete any generated demo-credentials* report immediately after distributing passwords.
+ *      Note: On Windows NTFS, Node's mode 0o600 is ignored; store credential reports only in
+ *      user-restricted directories and delete them right after secure distribution.
  *
  * Security Guarantees:
+ * - Single source of truth: src/lib/demo-accounts.json (shared with src/lib/demo-accounts.ts).
  * - Zero hardcoded passwords anywhere in source code or DB seed files.
  * - Uses crypto.randomInt() for unique 24-character passwords per account.
  * - Hashes passwords with bcryptjs (cost 10) matching src/lib/auth.ts.
- * - Strictly allowlists the 5 reserved @example.test demo identities.
- * - Refuses to modify any existing non-demo user, admin account, or subscription.
- * - `create` is strictly idempotent: existing demo accounts keep their passwords & data.
+ * - Strictly allowlists the 5 reserved @example.test demo identities and verifies managed provider.
+ * - Resolves DATABASE_URL and DIRECT_URL across process.env, .env.local, and .env BEFORE Prisma init.
+ * - Fails closed on ambiguous/unreadable environment config or remote PostgreSQL without --allow-production.
  * - Never grants paid Subscription or fake PaymentOrder records.
- * - Displays newly generated plaintext passwords ONLY ONCE to the authorized operator.
+ * - Never echoes plaintext passwords to stdout (table or --json) when --output is provided.
  */
 import crypto from "crypto";
 import fs from "fs";
@@ -29,57 +44,49 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "..");
 const require = createRequire(import.meta.url);
 
-const bcrypt = require("bcryptjs");
-const { PrismaClient } = require(path.join(repoRoot, "src/generated/client"));
+const configPath = path.join(repoRoot, "src/lib/demo-accounts.json");
+const demoConfig = JSON.parse(fs.readFileSync(configPath, "utf8"));
 
-const DEMO_COLLEGE = {
-  name: "KnowledgeStream AI Demo Sandbox",
-  code: "KSAI-DEMO",
-  location: "Internal Testing Environment",
-};
-
-const DEMO_DEPARTMENT = {
-  name: "Demo QA Testing",
-  code: "DEMO-QA",
-};
-
-const DEMO_PROVIDER_ACTIVE = "DEMO_CREDENTIALS";
-const DEMO_PROVIDER_DISABLED = "DEMO_DISABLED";
-
-const DEMO_ACCOUNTS = [
-  {
-    username: "ksai-demo-01",
-    email: "ksai-demo-01@example.test",
-    displayName: "Demo Tester 01 (Student)",
-    role: "Student",
-  },
-  {
-    username: "ksai-demo-02",
-    email: "ksai-demo-02@example.test",
-    displayName: "Demo Tester 02 (Student)",
-    role: "Student",
-  },
-  {
-    username: "ksai-demo-03",
-    email: "ksai-demo-03@example.test",
-    displayName: "Demo Tester 03 (Student)",
-    role: "Student",
-  },
-  {
-    username: "ksai-demo-04",
-    email: "ksai-demo-04@example.test",
-    displayName: "Demo Tester 04 (Faculty)",
-    role: "FACULTY",
-  },
-  {
-    username: "ksai-demo-05",
-    email: "ksai-demo-05@example.test",
-    displayName: "Demo Tester 05 (Student)",
-    role: "Student",
-  },
-];
-
+const DEMO_COLLEGE = demoConfig.college;
+const DEMO_DEPARTMENT = demoConfig.department;
+const DEMO_PROVIDER_ACTIVE = demoConfig.providerActive;
+const DEMO_PROVIDER_DISABLED = demoConfig.providerDisabled;
+const DEMO_ACCOUNTS = demoConfig.accounts;
 const DEMO_EMAIL_ALLOWLIST = new Set(DEMO_ACCOUNTS.map((a) => a.email));
+
+const VALID_COMMANDS = new Set([
+  "create",
+  "status",
+  "disable",
+  "enable",
+  "reset-password",
+  "delete",
+]);
+
+function printUsage(stream = console.log) {
+  stream(
+    [
+      "Usage: node scripts/manage-demo-accounts.mjs <command> [options]",
+      "",
+      "Commands:",
+      "  create         [--account <id> | --all] [--output <path>] [--allow-production] [--json]",
+      "  status         [--json]",
+      "  disable        (--account <id> | --all) [--allow-production] [--json]",
+      "  enable         (--account <id> | --all) [--allow-production] [--json]",
+      "  reset-password (--account <id> | --all) [--output <path>] [--allow-production] [--json]",
+      "  delete         --confirm-demo-only (--account <id> | --all) [--allow-production] [--json]",
+      "",
+      "Options:",
+      "  --account <username|email>  Target a single allowlisted account (ksai-demo-01..05)",
+      "  --all                       Explicitly target all 5 allowlisted demo accounts",
+      "  --output <path>             Write credentials once (0o600 on POSIX); suppresses stdout plaintext",
+      "  --allow-production          Required for mutations in production or remote PostgreSQL",
+      "  --confirm-demo-only         Required for delete",
+      "  --json                      Emit JSON output",
+      "  -h, --help                  Show this help and exit without touching any database",
+    ].join("\n")
+  );
+}
 
 function generateDemoPassword(length = 24) {
   const safeLen = Math.max(20, length);
@@ -109,7 +116,20 @@ function generateDemoPassword(length = 24) {
 
 function parseArgs(argv) {
   const args = argv.slice(2);
-  const command = args[0] && !args[0].startsWith("--") ? args[0] : "create";
+  if (args.length === 0) {
+    throw new Error("An explicit command is required. Run with --help to see usage.");
+  }
+  if (args.includes("--help") || args.includes("-h")) {
+    return { command: "help", flags: {} };
+  }
+
+  const command = args[0];
+  if (!command || command.startsWith("--") || !VALID_COMMANDS.has(command)) {
+    throw new Error(
+      `Invalid or missing command '${command || ""}'. Use create | status | disable | enable | reset-password | delete.`
+    );
+  }
+
   const flags = {
     account: null,
     all: false,
@@ -119,22 +139,50 @@ function parseArgs(argv) {
     json: false,
   };
 
-  for (let i = 0; i < args.length; i++) {
+  for (let i = 1; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--account" && args[i + 1]) {
-      flags.account = args[++i].toLowerCase().trim();
+    if (arg === "--account") {
+      const val = args[i + 1];
+      if (!val || val.startsWith("--")) {
+        throw new Error("Missing value for --account. Expected ksai-demo-01..05 or its @example.test email.");
+      }
+      flags.account = val.toLowerCase().trim();
+      i++;
     } else if (arg === "--all") {
       flags.all = true;
-    } else if (arg === "--output" && args[i + 1]) {
-      flags.output = path.resolve(args[++i]);
+    } else if (arg === "--output") {
+      const val = args[i + 1];
+      if (!val || val.startsWith("--")) {
+        throw new Error("Missing value for --output. Expected a file path.");
+      }
+      flags.output = path.resolve(val);
+      i++;
     } else if (arg === "--allow-production") {
       flags.allowProduction = true;
     } else if (arg === "--confirm-demo-only") {
       flags.confirmDemoOnly = true;
     } else if (arg === "--json") {
       flags.json = true;
+    } else {
+      throw new Error(`Unknown flag or argument '${arg}'. Run with --help to see usage.`);
     }
   }
+
+  if (flags.account && flags.all) {
+    throw new Error("Specify either --account <id> or --all, not both.");
+  }
+
+  if (
+    (command === "disable" ||
+      command === "enable" ||
+      command === "reset-password" ||
+      command === "delete") &&
+    !flags.account &&
+    !flags.all
+  ) {
+    throw new Error(`Command '${command}' requires explicit --account <ksai-demo-0X> or --all.`);
+  }
+
   return { command, flags };
 }
 
@@ -151,16 +199,110 @@ function selectTargetAccounts(flags) {
   return DEMO_ACCOUNTS;
 }
 
-function isRemotePostgresUrl(url) {
-  if (!url || (!url.startsWith("postgres://") && !url.startsWith("postgresql://"))) {
-    return false;
+function parseEnvFile(filePath) {
+  if (!fs.existsSync(filePath)) return {};
+  const content = fs.readFileSync(filePath, "utf8");
+  const out = {};
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const match = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!match) continue;
+    const key = match[1];
+    let val = match[2].trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+      (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+    ) {
+      val = val.slice(1, -1);
+    } else {
+      const hashIdx = val.indexOf(" #");
+      if (hashIdx !== -1) val = val.slice(0, hashIdx).trim();
+    }
+    out[key] = val;
   }
+  return out;
+}
+
+function resolveEffectiveDbEnv() {
+  let dotenvVars = {};
+  let dotenvLocalVars = {};
   try {
-    const parsed = new URL(url);
-    const host = (parsed.hostname || "").toLowerCase();
-    return host !== "localhost" && host !== "127.0.0.1" && host !== "::1";
-  } catch {
-    return true;
+    dotenvVars = parseEnvFile(path.join(repoRoot, ".env"));
+    dotenvLocalVars = parseEnvFile(path.join(repoRoot, ".env.local"));
+  } catch (err) {
+    throw new Error(`Safety guard (fail-closed): unable to read .env/.env.local (${err.code || "IO_ERROR"}).`);
+  }
+
+  // Precedence mirrors Next.js / Prisma: process.env > .env.local > .env
+  const pick = (key) => {
+    if (Object.prototype.hasOwnProperty.call(process.env, key) && process.env[key] !== undefined && process.env[key] !== "") {
+      return process.env[key];
+    }
+    if (Object.prototype.hasOwnProperty.call(dotenvLocalVars, key) && dotenvLocalVars[key] !== "") {
+      return dotenvLocalVars[key];
+    }
+    if (Object.prototype.hasOwnProperty.call(dotenvVars, key) && dotenvVars[key] !== "") {
+      return dotenvVars[key];
+    }
+    return "";
+  };
+
+  return {
+    databaseUrl: pick("DATABASE_URL"),
+    directUrl: pick("DIRECT_URL"),
+    vercelEnv: pick("VERCEL_ENV"),
+    nodeEnv: pick("NODE_ENV"),
+  };
+}
+
+function classifyDbUrl(url) {
+  if (!url) return "unset";
+  if (url.startsWith("file:")) return "sqlite-local";
+  if (url.startsWith("postgres://") || url.startsWith("postgresql://")) {
+    try {
+      const parsed = new URL(url);
+      const host = (parsed.hostname || "").toLowerCase();
+      if (!host) return "ambiguous";
+      return host === "localhost" || host === "127.0.0.1" || host === "::1"
+        ? "postgres-local"
+        : "postgres-remote";
+    } catch {
+      return "ambiguous";
+    }
+  }
+  return "ambiguous";
+}
+
+function assertSafeEnvironment(command, flags) {
+  if (command === "status") return;
+
+  const env = resolveEffectiveDbEnv();
+  const dbClass = classifyDbUrl(env.databaseUrl);
+  const directClass = classifyDbUrl(env.directUrl);
+
+  if (dbClass === "ambiguous" || directClass === "ambiguous") {
+    throw new Error(
+      "Safety guard (fail-closed): DATABASE_URL or DIRECT_URL is malformed or unrecognized. Refusing mutation."
+    );
+  }
+
+  const isProdFlag = env.vercelEnv === "production" || env.nodeEnv === "production";
+  const isRemoteDb = dbClass === "postgres-remote" || directClass === "postgres-remote";
+
+  if (isProdFlag || isRemoteDb) {
+    if (!flags.allowProduction) {
+      throw new Error(
+        "Safety guard: refusing to mutate demo accounts against a production or remote PostgreSQL environment (detected from process.env/.env/.env.local) without explicit --allow-production flag."
+      );
+    }
+  }
+
+  // If neither DATABASE_URL nor DIRECT_URL resolved anywhere, fail closed for mutations
+  if (dbClass === "unset" && directClass === "unset") {
+    throw new Error(
+      "Safety guard (fail-closed): DATABASE_URL is unset in process.env, .env.local, and .env. Refusing ambiguous mutation."
+    );
   }
 }
 
@@ -179,16 +321,25 @@ function assertDemoOwnership(user, spec) {
   }
 }
 
-function assertSafeEnvironment(command, flags) {
-  const isProd =
-    process.env.VERCEL_ENV === "production" ||
-    process.env.NODE_ENV === "production" ||
-    isRemotePostgresUrl(process.env.DATABASE_URL);
-
-  if (command !== "status" && isProd && !flags.allowProduction) {
-    throw new Error(
-      "Safety guard: refusing to mutate demo accounts against a production or remote PostgreSQL environment without explicit --allow-production flag."
-    );
+function assertNoSymlinkOnPath(targetPath) {
+  let current = path.resolve(targetPath);
+  while (true) {
+    let stat = null;
+    try {
+      stat = fs.lstatSync(current);
+    } catch (err) {
+      if (err && err.code !== "ENOENT") {
+        throw new Error(`Safety guard: unable to inspect --output path (${err.code}).`);
+      }
+    }
+    if (stat && stat.isSymbolicLink()) {
+      throw new Error(
+        `Safety guard: refusing --output path that traverses or targets a symbolic link.`
+      );
+    }
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
   }
 }
 
@@ -206,12 +357,13 @@ function resolveRealCandidate(targetPath) {
 }
 
 function assertNotInsideTrackedRepoPath(outPath) {
+  assertNoSymlinkOnPath(outPath);
   const realRepo = fs.realpathSync(repoRoot);
   const realOut = resolveRealCandidate(outPath);
   const rel = path.relative(realRepo, realOut);
-  const base = path.basename(realOut);
+  const baseLower = path.basename(realOut).toLowerCase();
   const isInsideRepo = rel && !rel.startsWith("..") && !path.isAbsolute(rel);
-  if (isInsideRepo && !base.startsWith("demo-credentials") && !base.startsWith("demo_credentials")) {
+  if (isInsideRepo && !baseLower.startsWith("demo-credentials") && !baseLower.startsWith("demo_credentials")) {
     throw new Error(
       `Safety guard: --output inside the repo must be named demo-credentials* (gitignored), or use a path outside the repo.`
     );
@@ -280,11 +432,18 @@ function printOnceTable(rows, title) {
   console.log("");
 }
 
-async function cmdCreate(prisma, flags) {
-  const { college, department } = await ensureDemoTenant(prisma);
+function windowsAclNotice() {
+  return process.platform === "win32"
+    ? " Note: on Windows NTFS, file mode 0o600 is ignored; ensure the folder ACL is restricted and delete the file after distribution."
+    : "";
+}
+
+async function cmdCreate(prisma, bcrypt, flags) {
+  // Validate target allowlist BEFORE creating or upserting the demo tenant
   const targets = selectTargetAccounts(flags);
   const createdCredentials = [];
   const skipped = [];
+  let demoTenant = null;
 
   for (const spec of targets) {
     if (!DEMO_EMAIL_ALLOWLIST.has(spec.email)) {
@@ -296,6 +455,10 @@ async function cmdCreate(prisma, flags) {
       // STRICT IDEMPOTENCY: never overwrite password or data of an existing demo account
       skipped.push(spec.username);
       continue;
+    }
+
+    if (!demoTenant) {
+      demoTenant = await ensureDemoTenant(prisma);
     }
 
     const plainPassword = generateDemoPassword(24);
@@ -310,10 +473,10 @@ async function cmdCreate(prisma, flags) {
           passwordHash,
           role: spec.role,
           provider: DEMO_PROVIDER_ACTIVE,
-          college: college.name,
-          department: department.name,
-          collegeId: college.id,
-          departmentId: department.id,
+          college: demoTenant.college.name,
+          department: demoTenant.department.name,
+          collegeId: demoTenant.college.id,
+          departmentId: demoTenant.department.id,
         },
       });
 
@@ -335,23 +498,37 @@ async function cmdCreate(prisma, flags) {
     });
   }
 
+  if (createdCredentials.length > 0 && flags.output) {
+    writeCredentialReportIfRequested(flags.output, createdCredentials);
+  }
+
   if (flags.json) {
     console.log(
-      JSON.stringify({
-        command: "create",
-        createdCount: createdCredentials.length,
-        skippedCount: skipped.length,
-        skipped,
-        credentials: createdCredentials,
-      })
+      JSON.stringify(
+        flags.output
+          ? {
+              command: "create",
+              createdCount: createdCredentials.length,
+              skippedCount: skipped.length,
+              skipped,
+              credentialsOmitted: true,
+              credentialsWrittenTo: createdCredentials.length > 0 ? flags.output : null,
+            }
+          : {
+              command: "create",
+              createdCount: createdCredentials.length,
+              skippedCount: skipped.length,
+              skipped,
+              credentials: createdCredentials,
+            }
+      )
     );
     return;
   }
 
   if (createdCredentials.length > 0 && flags.output) {
-    writeCredentialReportIfRequested(flags.output, createdCredentials);
     console.log(
-      `One-time credential report written to: ${flags.output} (plaintext omitted from stdout for safety).`
+      `One-time credential report written to: ${flags.output} (plaintext omitted from stdout).${windowsAclNotice()}`
     );
   } else {
     printOnceTable(createdCredentials, "NEW DEMO CREDENTIALS");
@@ -432,16 +609,18 @@ async function cmdSetDisabled(prisma, flags, disable) {
     if (!user) continue;
     assertDemoOwnership(user, spec);
 
-    await prisma.user.update({
-      where: { id: user.id },
-      data: {
-        provider: disable ? DEMO_PROVIDER_DISABLED : DEMO_PROVIDER_ACTIVE,
-      },
-    });
+    await prisma.$transaction(async (tx) => {
+      await tx.user.update({
+        where: { id: user.id },
+        data: {
+          provider: disable ? DEMO_PROVIDER_DISABLED : DEMO_PROVIDER_ACTIVE,
+        },
+      });
 
-    if (disable) {
-      await prisma.session.deleteMany({ where: { userId: user.id } });
-    }
+      if (disable) {
+        await tx.session.deleteMany({ where: { userId: user.id } });
+      }
+    });
     updated.push(spec.username);
   }
 
@@ -454,10 +633,7 @@ async function cmdSetDisabled(prisma, flags, disable) {
   );
 }
 
-async function cmdResetPassword(prisma, flags) {
-  if (!flags.account && !flags.all) {
-    throw new Error("Specify --account <ksai-demo-0X> or --all to reset passwords explicitly.");
-  }
+async function cmdResetPassword(prisma, bcrypt, flags) {
   const targets = selectTargetAccounts(flags);
   const rotated = [];
 
@@ -506,15 +682,33 @@ async function cmdResetPassword(prisma, flags) {
     });
   }
 
+  if (rotated.length > 0 && flags.output) {
+    writeCredentialReportIfRequested(flags.output, rotated);
+  }
+
   if (flags.json) {
-    console.log(JSON.stringify({ command: "reset-password", rotatedCount: rotated.length, credentials: rotated }));
+    console.log(
+      JSON.stringify(
+        flags.output
+          ? {
+              command: "reset-password",
+              rotatedCount: rotated.length,
+              credentialsOmitted: true,
+              credentialsWrittenTo: rotated.length > 0 ? flags.output : null,
+            }
+          : {
+              command: "reset-password",
+              rotatedCount: rotated.length,
+              credentials: rotated,
+            }
+      )
+    );
     return;
   }
 
   if (rotated.length > 0 && flags.output) {
-    writeCredentialReportIfRequested(flags.output, rotated);
     console.log(
-      `One-time rotated credential report written to: ${flags.output} (plaintext omitted from stdout for safety).`
+      `One-time rotated credential report written to: ${flags.output} (plaintext omitted from stdout).${windowsAclNotice()}`
     );
   } else {
     printOnceTable(rotated, "ROTATED DEMO CREDENTIALS");
@@ -541,19 +735,33 @@ async function cmdDelete(prisma, flags) {
     return;
   }
   console.log(`Deleted ${deleted.length} demo account(s)${deleted.length ? `: ${deleted.join(", ")}` : ""}.`);
+  if (flags.all) {
+    console.log(
+      "Note: Sandbox tenant rows (KSAI-DEMO / DEMO-QA) are preserved. See header comment for optional SQL tenant cleanup after verifying 0 users remain."
+    );
+  }
 }
 
 async function main() {
   const { command, flags } = parseArgs(process.argv);
+  if (command === "help") {
+    printUsage();
+    return;
+  }
+
   assertSafeEnvironment(command, flags);
   if (flags.output) {
     assertNotInsideTrackedRepoPath(flags.output);
   }
 
+  // Lazy-load DB/crypto deps only after CLI and environment guards pass
+  const bcrypt = require("bcryptjs");
+  const { PrismaClient } = require(path.join(repoRoot, "src/generated/client"));
+
   const prisma = new PrismaClient();
   try {
     if (command === "create") {
-      await cmdCreate(prisma, flags);
+      await cmdCreate(prisma, bcrypt, flags);
     } else if (command === "status") {
       await cmdStatus(prisma, flags);
     } else if (command === "disable") {
@@ -561,11 +769,9 @@ async function main() {
     } else if (command === "enable") {
       await cmdSetDisabled(prisma, flags, false);
     } else if (command === "reset-password") {
-      await cmdResetPassword(prisma, flags);
+      await cmdResetPassword(prisma, bcrypt, flags);
     } else if (command === "delete") {
       await cmdDelete(prisma, flags);
-    } else {
-      throw new Error(`Unknown command '${command}'. Use create | status | disable | enable | reset-password | delete.`);
     }
   } finally {
     await prisma.$disconnect();

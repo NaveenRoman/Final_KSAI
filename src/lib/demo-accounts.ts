@@ -1,9 +1,11 @@
 /**
  * Canonical Secure 5-User Demo Account Specification & Helpers.
+ * Single source of truth lives in ./demo-accounts.json (shared with scripts/manage-demo-accounts.mjs).
  * Zero plaintext passwords are stored anywhere in source code.
  * Reuses KnowledgeStream AI's existing Better Auth / Prisma User roles & scoping.
  */
 import crypto from "crypto";
+import demoConfig from "./demo-accounts.json" with { type: "json" };
 
 export interface DemoAccountSpec {
   username: string;
@@ -14,19 +16,19 @@ export interface DemoAccountSpec {
   description: string;
 }
 
-export const DEMO_COLLEGE = {
-  name: "KnowledgeStream AI Demo Sandbox",
-  code: "KSAI-DEMO",
-  location: "Internal Testing Environment",
-} as const;
+export const DEMO_COLLEGE = demoConfig.college as {
+  readonly name: string;
+  readonly code: string;
+  readonly location: string;
+};
 
-export const DEMO_DEPARTMENT = {
-  name: "Demo QA Testing",
-  code: "DEMO-QA",
-} as const;
+export const DEMO_DEPARTMENT = demoConfig.department as {
+  readonly name: string;
+  readonly code: string;
+};
 
-export const DEMO_PROVIDER_ACTIVE = "DEMO_CREDENTIALS";
-export const DEMO_PROVIDER_DISABLED = "DEMO_DISABLED";
+export const DEMO_PROVIDER_ACTIVE: string = demoConfig.providerActive;
+export const DEMO_PROVIDER_DISABLED: string = demoConfig.providerDisabled;
 
 /**
  * Reserved internal `.test` identities (RFC 2606) using existing least-privilege roles.
@@ -34,48 +36,8 @@ export const DEMO_PROVIDER_DISABLED = "DEMO_DISABLED";
  * `FACULTY` is the platform's teaching role (strictly scoped to KSAI-DEMO / DEMO-QA),
  * and `Student` is the lowest-privilege role.
  */
-export const DEMO_ACCOUNTS: readonly DemoAccountSpec[] = [
-  {
-    username: "ksai-demo-01",
-    email: "ksai-demo-01@example.test",
-    displayName: "Demo Tester 01 (Student)",
-    role: "Student",
-    normalizedRole: "STUDENT",
-    description: "Student QA account #1 (least privilege, no paid subscription)",
-  },
-  {
-    username: "ksai-demo-02",
-    email: "ksai-demo-02@example.test",
-    displayName: "Demo Tester 02 (Student)",
-    role: "Student",
-    normalizedRole: "STUDENT",
-    description: "Student QA account #2 (least privilege, no paid subscription)",
-  },
-  {
-    username: "ksai-demo-03",
-    email: "ksai-demo-03@example.test",
-    displayName: "Demo Tester 03 (Student)",
-    role: "Student",
-    normalizedRole: "STUDENT",
-    description: "Student QA account #3 (least privilege, no paid subscription)",
-  },
-  {
-    username: "ksai-demo-04",
-    email: "ksai-demo-04@example.test",
-    displayName: "Demo Tester 04 (Faculty)",
-    role: "FACULTY",
-    normalizedRole: "FACULTY",
-    description: "Faculty QA account #4 (scoped strictly to isolated KSAI-DEMO/DEMO-QA cohort)",
-  },
-  {
-    username: "ksai-demo-05",
-    email: "ksai-demo-05@example.test",
-    displayName: "Demo Tester 05 (Student)",
-    role: "Student",
-    normalizedRole: "STUDENT",
-    description: "Lowest-privilege QA account #5 (Student, no paid subscription)",
-  },
-] as const;
+export const DEMO_ACCOUNTS: readonly DemoAccountSpec[] =
+  demoConfig.accounts as unknown as readonly DemoAccountSpec[];
 
 const DEMO_EMAIL_SET = new Set(DEMO_ACCOUNTS.map((a) => a.email.toLowerCase()));
 const DEMO_USERNAME_MAP = new Map(DEMO_ACCOUNTS.map((a) => [a.username.toLowerCase(), a]));

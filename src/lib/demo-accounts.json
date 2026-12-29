@@ -1,0 +1,55 @@
+{
+  "college": {
+    "name": "KnowledgeStream AI Demo Sandbox",
+    "code": "KSAI-DEMO",
+    "location": "Internal Testing Environment"
+  },
+  "department": {
+    "name": "Demo QA Testing",
+    "code": "DEMO-QA"
+  },
+  "providerActive": "DEMO_CREDENTIALS",
+  "providerDisabled": "DEMO_DISABLED",
+  "accounts": [
+    {
+      "username": "ksai-demo-01",
+      "email": "ksai-demo-01@example.test",
+      "displayName": "Demo Tester 01 (Student)",
+      "role": "Student",
+      "normalizedRole": "STUDENT",
+      "description": "Student QA account #1 (least privilege, no paid subscription)"
+    },
+    {
+      "username": "ksai-demo-02",
+      "email": "ksai-demo-02@example.test",
+      "displayName": "Demo Tester 02 (Student)",
+      "role": "Student",
+      "normalizedRole": "STUDENT",
+      "description": "Student QA account #2 (least privilege, no paid subscription)"
+    },
+    {
+      "username": "ksai-demo-03",
+      "email": "ksai-demo-03@example.test",
+      "displayName": "Demo Tester 03 (Student)",
+      "role": "Student",
+      "normalizedRole": "STUDENT",
+      "description": "Student QA account #3 (least privilege, no paid subscription)"
+    },
+    {
+      "username": "ksai-demo-04",
+      "email": "ksai-demo-04@example.test",
+      "displayName": "Demo Tester 04 (Faculty)",
+      "role": "FACULTY",
+      "normalizedRole": "FACULTY",
+      "description": "Faculty QA account #4 (scoped strictly to isolated KSAI-DEMO/DEMO-QA cohort)"
+    },
+    {
+      "username": "ksai-demo-05",
+      "email": "ksai-demo-05@example.test",
+      "displayName": "Demo Tester 05 (Student)",
+      "role": "Student",
+      "normalizedRole": "STUDENT",
+      "description": "Lowest-privilege QA account #5 (Student, no paid subscription)"
+    }
+  ]
+}

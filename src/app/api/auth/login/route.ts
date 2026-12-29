@@ -17,7 +17,7 @@ export async function POST(req: Request) {
     const { email, password, rememberMe } = body;
     const isRemember = Boolean(rememberMe);
 
-    if (!email || !password) {
+    if (typeof email !== "string" || typeof password !== "string" || !email.trim() || !password) {
       return NextResponse.json(
         { error: "Email and password are required." },
         { status: 400 }
@@ -145,7 +145,7 @@ export async function POST(req: Request) {
           userId: user.id,
           actionType: "LOGIN",
           metadata: JSON.stringify({
-            ip: req.headers.get("x-forwarded-for") || "local",
+            ip: clientIp,
             userAgent: req.headers.get("user-agent") || "unknown",
           }),
         },
