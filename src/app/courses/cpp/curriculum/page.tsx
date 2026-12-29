@@ -191,7 +191,7 @@ export default function CppCurriculumPage() {
                       )}
                     </div>
                     <h3 className="text-base font-bold text-white group-hover:text-indigo-300 transition-colors">
-                      {ch.title}
+                      {ch.title.replace(/^(Chapter|Topic)\s+\d+:\s*/i, "")}
                     </h3>
                   </div>
                 </div>

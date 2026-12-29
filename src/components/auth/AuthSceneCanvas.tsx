@@ -107,43 +107,78 @@ function CoreSphere() {
   );
 }
 
+const BADGE_HEIGHT_OFFSETS = [1.55, -1.45, 0.95, -0.85, 1.65, -1.6, 0.45, -1.2, 1.15];
+
+function OrbitingBadgeItem({
+  tech,
+  index,
+  total,
+}: {
+  tech: (typeof AUTH_TECH_STACK)[number];
+  index: number;
+  total: number;
+}) {
+  const itemRef = useRef<THREE.Group>(null);
+  const badgeElRef = useRef<HTMLDivElement>(null);
+  const worldPos = useRef(new THREE.Vector3());
+
+  const angle = (index / total) * Math.PI * 2;
+  const radius = 3.55;
+  const height = BADGE_HEIGHT_OFFSETS[index % BADGE_HEIGHT_OFFSETS.length];
+  const x = Math.cos(angle) * radius;
+  const z = Math.sin(angle) * radius;
+
+  useFrame(() => {
+    if (!itemRef.current || !badgeElRef.current) return;
+    itemRef.current.getWorldPosition(worldPos.current);
+    // Normalize depth across [-radius, +radius] so rear badges smoothly recede behind the sphere
+    const depthNorm = THREE.MathUtils.clamp((worldPos.current.z + radius) / (radius * 2), 0, 1);
+    const scale = 0.72 + depthNorm * 0.28;
+    const opacity = 0.26 + depthNorm * 0.74;
+    badgeElRef.current.style.opacity = opacity.toFixed(2);
+    badgeElRef.current.style.transform = `scale(${scale.toFixed(2)})`;
+  });
+
+  return (
+    <group ref={itemRef} position={[x, height, z]}>
+      <Float speed={1.8} rotationIntensity={0.1} floatIntensity={0.28}>
+        <Html center distanceFactor={8.2} zIndexRange={[20, 0]}>
+          <div
+            ref={badgeElRef}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#0B0F19]/92 backdrop-blur-xl border text-[11px] font-semibold tracking-wide whitespace-nowrap shadow-xl select-none transition-opacity duration-150 will-change-transform"
+            style={{
+              boxShadow: `0 0 14px ${tech.color}28, inset 0 1px 0 rgba(255,255,255,0.08)`,
+              borderColor: `${tech.color}50`,
+            }}
+          >
+            <tech.Icon size={11} style={{ color: tech.color }} aria-hidden="true" />
+            <span style={{ color: tech.color }}>{tech.name}</span>
+          </div>
+        </Html>
+      </Float>
+    </group>
+  );
+}
+
 function OrbitingBadges() {
   const groupRef = useRef<THREE.Group>(null);
 
   useFrame((_, delta) => {
     if (groupRef.current) {
-      groupRef.current.rotation.y += delta * 0.3;
+      groupRef.current.rotation.y += delta * 0.22;
     }
   });
 
   return (
     <group ref={groupRef}>
-      {AUTH_TECH_STACK.map((tech, index) => {
-        const angle = (index / AUTH_TECH_STACK.length) * Math.PI * 2;
-        const radius = 3.0;
-        const height = Math.sin(index * 1.8) * 0.8;
-        const x = Math.cos(angle) * radius;
-        const z = Math.sin(angle) * radius;
-
-        return (
-          <group key={tech.name} position={[x, height, z]}>
-            <Float speed={2.5} rotationIntensity={0.2} floatIntensity={0.5}>
-              <Html center distanceFactor={10.5}>
-                <div
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0B0F19]/90 backdrop-blur-xl border text-xs font-semibold tracking-wide whitespace-nowrap shadow-xl select-none"
-                  style={{
-                    boxShadow: `0 0 16px ${tech.color}28, inset 0 1px 0 rgba(255,255,255,0.08)`,
-                    borderColor: `${tech.color}45`,
-                  }}
-                >
-                  <tech.Icon size={12} style={{ color: tech.color }} aria-hidden="true" />
-                  <span style={{ color: tech.color }}>{tech.name}</span>
-                </div>
-              </Html>
-            </Float>
-          </group>
-        );
-      })}
+      {AUTH_TECH_STACK.map((tech, index) => (
+        <OrbitingBadgeItem
+          key={tech.name}
+          tech={tech}
+          index={index}
+          total={AUTH_TECH_STACK.length}
+        />
+      ))}
     </group>
   );
 }
@@ -207,8 +242,7 @@ export function AuthSceneCanvas() {
           <OrbitControls
             enableZoom={false}
             enablePan={false}
-            autoRotate
-            autoRotateSpeed={1.0}
+            autoRotate={false}
             maxPolarAngle={Math.PI / 1.6}
             minPolarAngle={Math.PI / 2.4}
           />

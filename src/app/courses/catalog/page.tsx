@@ -108,6 +108,7 @@ export default function ExploreCoursesCatalogPage() {
   const [isDemoQa, setIsDemoQa] = useState(false);
   const [loading, setLoading] = useState(true);
   const [notifiedCourses, setNotifiedCourses] = useState<Set<string>>(new Set());
+  const [failedThumbnails, setFailedThumbnails] = useState<Set<string>>(() => new Set());
   const [error, setError] = useState<string | null>(null);
 
   // Success Modal State (Production Gateway Flow)
@@ -300,14 +301,25 @@ export default function ExploreCoursesCatalogPage() {
                         className="cursor-pointer"
                       >
                         {/* Thumbnail Banner */}
-                        <div className="relative h-28 w-full overflow-hidden">
-                          <Image
-                            src={course.thumbnail}
-                            alt={course.title}
-                            fill
-                            unoptimized
-                            className="object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
+                        <div className="relative h-28 w-full overflow-hidden bg-[var(--bg-elevated)] flex items-center justify-center">
+                          {course.thumbnail && !failedThumbnails.has(course.id) ? (
+                            <Image
+                              src={course.thumbnail}
+                              alt={course.title}
+                              fill
+                              unoptimized
+                              onError={() =>
+                                setFailedThumbnails((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(course.id);
+                                  return next;
+                                })
+                              }
+                              className="object-cover group-hover:scale-105 transition-transform duration-500"
+                            />
+                          ) : (
+                            <BookOpen size={32} aria-hidden="true" className="text-[var(--brand-cyan)] opacity-80" />
+                          )}
                           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                           <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between">
                             <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/20 uppercase">
@@ -461,14 +473,25 @@ export default function ExploreCoursesCatalogPage() {
                     >
                       <div>
                         {/* Thumbnail Banner */}
-                        <div className="relative h-28 w-full overflow-hidden">
-                          <Image
-                            src={item.thumbnail}
-                            alt={item.title}
-                            fill
-                            unoptimized
-                            className="object-cover group-hover:scale-105 transition-transform duration-500"
-                          />
+                        <div className="relative h-28 w-full overflow-hidden bg-[var(--bg-elevated)] flex items-center justify-center">
+                          {item.thumbnail && !failedThumbnails.has(item.id) ? (
+                            <Image
+                              src={item.thumbnail}
+                              alt={item.title}
+                              fill
+                              unoptimized
+                              onError={() =>
+                                setFailedThumbnails((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(item.id);
+                                  return next;
+                                })
+                              }
+                              className="object-cover group-hover:scale-105 transition-transform duration-500"
+                            />
+                          ) : (
+                            <BookOpen size={32} aria-hidden="true" className="text-[var(--brand-cyan)] opacity-80" />
+                          )}
                           <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/20 to-transparent" />
                           <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between">
                             <span className="text-[9px] font-mono font-bold px-2 py-0.5 rounded-full bg-black/60 backdrop-blur-md text-white border border-white/20 uppercase">
@@ -727,14 +750,25 @@ export default function ExploreCoursesCatalogPage() {
             {/* Course Summary Card */}
             {demoSuccessCourse && (
               <div className="relative z-10 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-subtle)] p-3 sm:p-4 flex items-center gap-3.5 text-left shadow-xs">
-                <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden shrink-0 border border-[var(--border-subtle)] bg-[var(--bg-elevated)]">
-                  <Image
-                    src={demoSuccessCourse.thumbnail}
-                    alt={demoSuccessCourse.title}
-                    fill
-                    unoptimized
-                    className="object-cover"
-                  />
+                <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-xl overflow-hidden shrink-0 border border-[var(--border-subtle)] bg-[var(--bg-elevated)] flex items-center justify-center">
+                  {demoSuccessCourse.thumbnail && !failedThumbnails.has(demoSuccessCourse.id) ? (
+                    <Image
+                      src={demoSuccessCourse.thumbnail}
+                      alt={demoSuccessCourse.title}
+                      fill
+                      unoptimized
+                      onError={() =>
+                        setFailedThumbnails((prev) => {
+                          const next = new Set(prev);
+                          next.add(demoSuccessCourse.id);
+                          return next;
+                        })
+                      }
+                      className="object-cover"
+                    />
+                  ) : (
+                    <BookOpen size={22} aria-hidden="true" className="text-[var(--brand-cyan)]" />
+                  )}
                 </div>
                 <div className="min-w-0 flex-1">
                   <span className="text-[10px] font-mono font-bold text-cyan-400 uppercase tracking-wider block truncate">

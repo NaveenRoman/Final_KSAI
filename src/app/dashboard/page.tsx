@@ -41,6 +41,7 @@ export default function DashboardPage() {
   const [editTargetAIChats, setEditTargetAIChats] = useState(5);
   const [savingGoals, setSavingGoals] = useState(false);
   const [isGoalsLocked, setIsGoalsLocked] = useState(false);
+  const [failedThumbnails, setFailedThumbnails] = useState<Set<string>>(() => new Set());
   const [lockAlertMessage, setLockAlertMessage] = useState<string | null>(null);
 
   useEffect(() => {
@@ -424,10 +425,17 @@ export default function DashboardPage() {
                         className="group text-left rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[var(--brand-cyan)]/50 transition-colors p-4 flex items-center gap-3.5 cursor-pointer"
                       >
                         <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center shrink-0">
-                          {course.thumbnail ? (
+                          {course.thumbnail && !failedThumbnails.has(course.id) ? (
                             <img
                               src={course.thumbnail}
                               alt={course.title}
+                              onError={() =>
+                                setFailedThumbnails((prev) => {
+                                  const next = new Set(prev);
+                                  next.add(course.id);
+                                  return next;
+                                })
+                              }
                               className="w-full h-full object-cover"
                             />
                           ) : (

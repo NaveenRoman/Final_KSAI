@@ -93,13 +93,13 @@ export function CourseSwitcher({
   ];
 
   return (
-    <div className={`inline-flex items-center p-1.5 rounded-2xl bg-slate-900 border-2 border-slate-700 shadow-xl backdrop-blur-md ${className}`}>
-      <span className="text-[10px] font-mono font-black uppercase tracking-wider text-cyan-400 px-3 hidden sm:inline-flex items-center gap-1.5 border-r border-slate-700/80 mr-1 py-1">
+    <div className={`inline-flex max-w-full min-w-0 items-center p-1.5 rounded-2xl bg-slate-900 border-2 border-slate-700 shadow-xl backdrop-blur-md ${className}`}>
+      <span className="text-[10px] font-mono font-black uppercase tracking-wider text-cyan-400 px-3 hidden sm:inline-flex items-center gap-1.5 border-r border-slate-700/80 mr-1 py-1 shrink-0">
         <Sparkles size={12} className="text-cyan-400 animate-pulse" />
         Course Track
       </span>
 
-      <div className="flex items-center gap-1.5 overflow-x-auto">
+      <div className="flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto">
         {tracks.map((track) => {
           const Icon = track.icon;
           const isActive = activeLang === track.id;

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpen } from "lucide-react";
 import {
@@ -15,6 +15,7 @@ interface MyCoursesSectionProps {
 
 export function MyCoursesSection({ courses }: MyCoursesSectionProps) {
   const router = useRouter();
+  const [failedThumbnails, setFailedThumbnails] = useState<Set<string>>(() => new Set());
   if (courses.length === 0) return null;
 
   const visibleCourses = courses.slice(0, 4);
@@ -52,10 +53,17 @@ export function MyCoursesSection({ courses }: MyCoursesSectionProps) {
               className="group text-left rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-card)] hover:border-[var(--brand-cyan)]/50 transition-colors p-4 flex items-center gap-3.5 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand-cyan)]"
             >
               <div className="w-11 h-11 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center shrink-0">
-                {course.courseThumbnail ? (
+                {course.courseThumbnail && !failedThumbnails.has(course.courseId) ? (
                   <img
                     src={course.courseThumbnail}
                     alt={course.courseTitle}
+                    onError={() =>
+                      setFailedThumbnails((prev) => {
+                        const next = new Set(prev);
+                        next.add(course.courseId);
+                        return next;
+                      })
+                    }
                     className="w-full h-full object-cover"
                   />
                 ) : (

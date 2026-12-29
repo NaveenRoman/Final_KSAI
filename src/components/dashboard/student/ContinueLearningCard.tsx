@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowRight, BookOpen, Play } from "lucide-react";
 import {
@@ -21,6 +21,7 @@ export function ContinueLearningCard({
   onSelectIndex,
 }: ContinueLearningCardProps) {
   const router = useRouter();
+  const [failedThumbnails, setFailedThumbnails] = useState<Set<string>>(() => new Set());
 
   if (courses.length === 0) {
     return (
@@ -85,10 +86,17 @@ export function ContinueLearningCard({
       {/* Course detail row */}
       <div className="flex flex-col sm:flex-row sm:items-center gap-4">
         <div className="w-14 h-14 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] overflow-hidden flex items-center justify-center shrink-0">
-          {course.courseThumbnail ? (
+          {course.courseThumbnail && !failedThumbnails.has(course.courseId) ? (
             <img
               src={course.courseThumbnail}
               alt={course.courseTitle}
+              onError={() =>
+                setFailedThumbnails((prev) => {
+                  const next = new Set(prev);
+                  next.add(course.courseId);
+                  return next;
+                })
+              }
               className="w-full h-full object-cover"
             />
           ) : (
@@ -99,7 +107,11 @@ export function ContinueLearningCard({
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <p className="text-sm font-medium text-[var(--text-secondary)] truncate">
-              Chapter {chapterOrder}: {course.currentChapter?.title || "Overview"}
+              Chapter {chapterOrder}:{" "}
+              {(course.currentChapter?.title || "Overview").replace(
+                /^(Chapter|Topic)\s+\d+:\s*/i,
+                ""
+              )}
             </p>
             <span className="text-xs font-semibold text-[var(--text-muted)] shrink-0">
               {course.completedChaptersCount} of {course.totalChaptersCount} chapters &middot;{" "}
