@@ -2,6 +2,13 @@
 
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
+import {
+  GraduationCap,
+  BookOpenCheck,
+  School,
+  Building2,
+  ShieldCheck,
+} from "lucide-react";
 import { LoginForm } from "./LoginForm";
 import { SignUpForm } from "./SignUpForm";
 import { AuthLoadingOverlay } from "./AuthLoadingOverlay";
@@ -15,7 +22,7 @@ const PORTALS = [
     id: "STUDENT",
     label: "Student",
     shortLabel: "Student",
-    icon: "🎓",
+    Icon: GraduationCap,
     badge: "Student Workspace",
     target: "/dashboard",
   },
@@ -23,7 +30,7 @@ const PORTALS = [
     id: "FACULTY",
     label: "Faculty",
     shortLabel: "Faculty",
-    icon: "👨‍🏫",
+    Icon: BookOpenCheck,
     badge: "Faculty Portal",
     target: "/dashboard/faculty",
   },
@@ -31,7 +38,7 @@ const PORTALS = [
     id: "COLLEGE_ADMIN",
     label: "College Admin",
     shortLabel: "College",
-    icon: "🏫",
+    Icon: School,
     badge: "College Admin",
     target: "/dashboard/college",
   },
@@ -39,7 +46,7 @@ const PORTALS = [
     id: "DEPARTMENT_ADMIN",
     label: "Dept Admin",
     shortLabel: "Dept",
-    icon: "🏢",
+    Icon: Building2,
     badge: "Dept Admin",
     target: "/dashboard/department",
   },
@@ -47,7 +54,7 @@ const PORTALS = [
     id: "SUPER_ADMIN",
     label: "Super Admin",
     shortLabel: "Super",
-    icon: "👑",
+    Icon: ShieldCheck,
     badge: "Super Admin",
     target: "/admin/dashboard",
   },
@@ -94,7 +101,7 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
         {activeTab === "login" && (
           <div className="text-center mb-4 space-y-2.5">
             <h2 className="text-2xl xs:text-3xl sm:text-4xl font-black text-white tracking-tight">
-              Welcome Back 👋
+              Welcome Back
             </h2>
             <p className="text-xs sm:text-sm text-slate-300 font-medium">
               Select your portal and continue into your workspace.
@@ -145,18 +152,20 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
             <div className="grid grid-cols-5 gap-1 xs:gap-1.5 p-1 rounded-2xl bg-white/5 border border-white/10">
               {PORTALS.map((portal) => {
                 const isSelected = selectedPortalId === portal.id;
+                const PortalIcon = portal.Icon;
                 return (
                   <button
                     key={portal.id}
                     type="button"
                     onClick={() => handlePortalSelect(portal)}
+                    aria-pressed={isSelected}
                     className={`py-2 px-0.5 xs:px-1 rounded-xl min-h-[50px] sm:min-h-[54px] flex flex-col items-center justify-center transition-all cursor-pointer ${
                       isSelected
                         ? "bg-gradient-to-b from-blue-600 to-indigo-600 text-white shadow-lg scale-[1.02] border border-blue-400/40"
                         : "text-slate-400 hover:text-slate-200 hover:bg-white/5"
                     }`}
                   >
-                    <span className="text-base sm:text-lg leading-none">{portal.icon}</span>
+                    <PortalIcon size={17} strokeWidth={2} aria-hidden="true" />
                     <span className="text-[9px] xs:text-[9.5px] sm:text-[10px] font-bold tracking-tight mt-1 leading-none truncate max-w-full text-center">
                       <span className="inline sm:hidden">{portal.shortLabel}</span>
                       <span className="hidden sm:inline">{portal.label}</span>
@@ -168,8 +177,8 @@ export function AuthGlassCard({ onAuthSuccess }: AuthGlassCardProps) {
 
             {/* Portal description & demo credential prefill button */}
             <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/10 flex items-center justify-between text-xs">
-              <div className="flex items-center gap-1.5 truncate">
-                <span className="text-sm">{currentPortal.icon}</span>
+              <div className="flex items-center gap-2 truncate">
+                <currentPortal.Icon size={15} className="text-cyan-400 shrink-0" aria-hidden="true" />
                 <span className="font-semibold text-slate-200 truncate">{currentPortal.badge}</span>
               </div>
               <span className="text-[10px] text-blue-400 font-mono hidden sm:inline">{currentPortal.target}</span>

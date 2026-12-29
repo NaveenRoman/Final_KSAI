@@ -5,18 +5,34 @@ import { Canvas, useFrame } from "@react-three/fiber";
 import { Float, Html, OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { motion, AnimatePresence } from "framer-motion";
-import { CheckCircle2, Sparkles, ShieldCheck, Cpu, Code2, Users } from "lucide-react";
+import {
+  CheckCircle2,
+  Sparkles,
+  ShieldCheck,
+  Cpu,
+  Code2,
+  Users,
+  Braces,
+  Triangle,
+  Coffee,
+  Box,
+  Terminal,
+  Bot,
+  Cloud,
+  GitBranch,
+  Layers,
+} from "lucide-react";
 
 const AUTH_TECH_STACK = [
-  { name: "React", color: "#38BDF8", icon: "⚛️" },
-  { name: "Next.js", color: "#F8FAFC", icon: "▲" },
-  { name: "Java", color: "#93C5FD", icon: "☕" },
-  { name: "Python", color: "#60A5FA", icon: "🐍" },
-  { name: "Docker", color: "#3B82F6", icon: "🐳" },
-  { name: "Linux", color: "#38BDF8", icon: "🐧" },
-  { name: "AI", color: "#818CF8", icon: "🤖" },
-  { name: "Cloud", color: "#60A5FA", icon: "☁️" },
-  { name: "Git", color: "#F87171", icon: "🌿" },
+  { name: "React", color: "#38BDF8", Icon: Layers },
+  { name: "Next.js", color: "#F8FAFC", Icon: Triangle },
+  { name: "Java", color: "#93C5FD", Icon: Coffee },
+  { name: "Python", color: "#60A5FA", Icon: Braces },
+  { name: "Docker", color: "#3B82F6", Icon: Box },
+  { name: "Linux", color: "#38BDF8", Icon: Terminal },
+  { name: "AI", color: "#818CF8", Icon: Bot },
+  { name: "Cloud", color: "#60A5FA", Icon: Cloud },
+  { name: "Git", color: "#F87171", Icon: GitBranch },
 ];
 
 const HIGHLIGHTS = [
@@ -114,13 +130,13 @@ function OrbitingBadges() {
             <Float speed={2.5} rotationIntensity={0.2} floatIntensity={0.5}>
               <Html center distanceFactor={10.5}>
                 <div
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0B0F19]/90 backdrop-blur-xl border text-xs font-bold whitespace-nowrap shadow-xl select-none"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#0B0F19]/90 backdrop-blur-xl border text-xs font-semibold tracking-wide whitespace-nowrap shadow-xl select-none"
                   style={{
-                    boxShadow: `0 0 14px ${tech.color}35`,
+                    boxShadow: `0 0 16px ${tech.color}28, inset 0 1px 0 rgba(255,255,255,0.08)`,
                     borderColor: `${tech.color}45`,
                   }}
                 >
-                  <span className="text-xs">{tech.icon}</span>
+                  <tech.Icon size={12} style={{ color: tech.color }} aria-hidden="true" />
                   <span style={{ color: tech.color }}>{tech.name}</span>
                 </div>
               </Html>
@@ -146,23 +162,35 @@ export function AuthSceneCanvas() {
   const Icon = activeHighlight.icon;
 
   return (
-    <div className="w-full h-full relative flex flex-col justify-between p-4 sm:p-6 lg:p-8 pt-16 z-10 overflow-hidden">
-      {/* Ambient Radial Lighting */}
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[550px] h-[550px] bg-blue-600/15 rounded-full blur-[140px] pointer-events-none" />
-      <div className="absolute top-1/4 left-1/3 w-[350px] h-[350px] bg-cyan-600/15 rounded-full blur-[120px] pointer-events-none" />
+    <div
+      className="w-full h-full relative flex flex-col justify-between p-4 sm:p-6 lg:p-10 pt-16 z-10 overflow-hidden"
+      style={{
+        backgroundImage:
+          "radial-gradient(circle at 50% 48%, rgba(56,189,248,0.10) 0%, rgba(15,23,42,0.0) 62%), linear-gradient(rgba(148,163,184,0.04) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,0.04) 1px, transparent 1px)",
+        backgroundSize: "100% 100%, 40px 40px, 40px 40px",
+      }}
+    >
+      {/* Ambient Radial Lighting (locally scoped to login hero) */}
+      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[560px] h-[560px] bg-blue-600/15 rounded-full blur-[150px] pointer-events-none" />
+      <div className="absolute top-1/4 left-1/3 w-[360px] h-[360px] bg-cyan-500/12 rounded-full blur-[130px] pointer-events-none" />
 
       {/* Top Header Logo */}
-      <div className="flex items-center gap-3 z-20 pt-8 pl-2">
-        <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-cyan-500 to-blue-400 p-[1px] shadow-lg shadow-blue-500/30 flex items-center justify-center overflow-hidden">
-          <img src="/logo.png" alt="KnowledgeStream AI Logo" className="w-full h-full object-cover rounded-[10px]" />
-        </div>
-        <div>
-          <span className="font-extrabold text-lg tracking-tight text-white flex items-center gap-1.5">
-            Knowledge<span className="text-blue-500">Stream</span>
-            <span className="text-[10px] px-1.5 py-0.5 rounded bg-blue-500/20 text-cyan-300 font-mono border border-cyan-500/30">
-              AI OS
+      <div className="flex items-center justify-between gap-3 z-20 pt-6 pl-1 sm:pl-2">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-cyan-500 to-blue-400 p-[1px] shadow-lg shadow-blue-500/30 flex items-center justify-center overflow-hidden">
+            <img src="/logo.png" alt="KnowledgeStream AI Logo" className="w-full h-full object-cover rounded-[10px]" />
+          </div>
+          <div>
+            <span className="font-extrabold text-lg tracking-tight text-white flex items-center gap-1.5">
+              Knowledge<span className="text-blue-400">Stream</span>
+              <span className="text-[10px] px-1.5 py-0.5 rounded-md bg-blue-500/15 text-cyan-300 font-mono border border-cyan-500/30">
+                AI OS
+              </span>
             </span>
-          </span>
+            <p className="text-[11px] text-slate-400 font-medium tracking-wide">
+              Enterprise Learning Intelligence
+            </p>
+          </div>
         </div>
       </div>
 
@@ -188,12 +216,22 @@ export function AuthSceneCanvas() {
       </div>
 
       {/* Bottom Text & Auto-Rotating Feature Checklist */}
-      <div className="space-y-2.5 z-20 max-w-xl pb-2 pl-2">
-        <h1 className="text-2xl sm:text-4xl font-extrabold text-white tracking-tight">
-          Where Learning Meets <span className="gradient-text-hero">Intelligence.</span>
+      <div className="space-y-3.5 z-20 max-w-xl pb-2 pl-1 sm:pl-2">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/75 border border-cyan-400/25 text-[11px] font-semibold uppercase tracking-[0.14em] text-cyan-300 backdrop-blur-md">
+          <Sparkles size={12} className="text-cyan-400" aria-hidden="true" />
+          <span>Adaptive AI Coding Platform</span>
+        </div>
+
+        <h1 className="text-2xl sm:text-4xl lg:text-[2.6rem] font-extrabold text-white tracking-tight leading-[1.12]">
+          Where Learning Meets{" "}
+          <span className="gradient-text-hero">Intelligence.</span>
         </h1>
 
-        <div className="h-8 flex items-center">
+        <p className="text-xs sm:text-sm text-slate-300/90 leading-relaxed max-w-md">
+          Master C, C++, Java, and Python with structured curricula, live AI guidance, and real-time coding sandboxes.
+        </p>
+
+        <div className="h-9 flex items-center pt-0.5">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeHighlight.text}
@@ -201,10 +239,10 @@ export function AuthSceneCanvas() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -10 }}
               transition={{ duration: 0.3 }}
-              className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full glass-panel border border-white/15 text-sm font-semibold text-white shadow-lg"
+              className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-slate-900/80 backdrop-blur-md border border-white/15 text-xs sm:text-sm font-semibold text-white shadow-lg"
             >
-              <CheckCircle2 size={18} className="text-emerald-400" />
-              <Icon size={18} style={{ color: activeHighlight.color }} />
+              <CheckCircle2 size={16} className="text-emerald-400" aria-hidden="true" />
+              <Icon size={16} style={{ color: activeHighlight.color }} aria-hidden="true" />
               <span>{activeHighlight.text}</span>
             </motion.div>
           </AnimatePresence>
