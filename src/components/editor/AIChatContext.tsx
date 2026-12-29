@@ -58,10 +58,15 @@ export function AIChatProvider({
             content,
         };
 
-        setMessages((previous) => [
-            ...previous,
-            message,
-        ]);
+        setMessages((previous) => {
+            if (previous.some((m) => m.id === message.id)) {
+                return previous;
+            }
+            return [
+                ...previous,
+                message,
+            ];
+        });
     }
 
 

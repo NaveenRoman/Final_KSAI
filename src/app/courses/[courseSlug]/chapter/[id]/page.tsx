@@ -975,9 +975,22 @@ const loadLessonProgress = async () => {
     const lessons = getLessons();
     if (lessons.length === 0) return;
 
-    // Sequential curriculum order: Resume at first uncompleted lesson in the chapter
+    // Resume from the student's last saved unfinished lesson (DB first, then user-scoped localStorage),
+    // falling back to the first uncompleted lesson in sequential curriculum order.
+    const savedLocalLesson =
+      typeof window !== "undefined"
+        ? localStorage.getItem(`ksai_last_lesson_${userEmail}_${courseSlug}_${currentChapter.id}`)
+        : null;
+    const candidateLastLesson = data.lastStudiedLesson || savedLocalLesson;
+    const candidateIdx = findLessonIndex(lessons, candidateLastLesson);
+    const candidateCanonical = candidateIdx >= 0 ? lessons[candidateIdx] : null;
+    const isCandidateUnfinished =
+      candidateCanonical !== null && !mastered.includes(candidateCanonical);
+
     const firstUncompleted = getFirstUncompletedLesson(lessons, mastered);
-    const resumeLesson = firstUncompleted || lessons[lessons.length - 1] || lessons[0];
+    const resumeLesson = isCandidateUnfinished
+      ? candidateCanonical
+      : firstUncompleted || candidateCanonical || lessons[lessons.length - 1] || lessons[0];
     const resumeIdx = findLessonIndex(lessons, resumeLesson);
 
     if (resumeLesson && resumeIdx >= 0) {
@@ -1056,6 +1069,22 @@ const saveLessonProgress = async (
       lastScore: updates.score ?? current?.score ?? 0,
     };
 
+    // Optimistically update local lesson progress state using functional updater to avoid stale merges
+    setLessonProgress((prev) => {
+      const existing = prev[lesson];
+      return {
+        ...prev,
+        [lesson]: {
+          lesson,
+          status: (updates.status ?? existing?.status ?? "LEARNING") as LearningStatus,
+          score: updates.score ?? existing?.score ?? 0,
+          attempts: updates.attempts ?? existing?.attempts ?? 0,
+          questionsAsked: updates.questionsAsked ?? existing?.questionsAsked ?? 0,
+          correctAnswers: updates.correctAnswers ?? existing?.correctAnswers ?? 0,
+        },
+      };
+    });
+
     const response = await fetch(
       `/api/courses/${courseSlug}/chapters/${currentChapter.id}/lesson-progress`,
       {
@@ -1078,6 +1107,25 @@ const saveLessonProgress = async (
       );
 
       return;
+    }
+
+    if (data?.progress) {
+      setLessonProgress((prev) => ({
+        ...prev,
+        [data.progress.lesson]: {
+          lesson: data.progress.lesson,
+          status: data.progress.status as LearningStatus,
+          score: data.progress.lastScore ?? 0,
+          attempts: data.progress.attempts ?? 0,
+          questionsAsked: data.progress.totalQuestions ?? 0,
+          correctAnswers: data.progress.correctAnswers ?? 0,
+        },
+      }));
+      if (data.progress.status === "MASTERED" || data.progress.status === "PRACTICED") {
+        setCompletedLessons((prev) =>
+          prev.includes(data.progress.lesson) ? prev : [...prev, data.progress.lesson]
+        );
+      }
     }
 
     console.log(

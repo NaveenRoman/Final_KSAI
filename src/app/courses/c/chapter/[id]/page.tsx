@@ -742,12 +742,21 @@ ${getLessons()
       const lessons = getLessons();
       if (lessons.length === 0) return;
 
-      // Curriculum-first resume logic:
-      // Always resume at the FIRST uncompleted lesson in sequential curriculum order.
+      // Resume from the student's last saved unfinished lesson (DB first, then user-scoped localStorage),
+      // falling back to the first uncompleted lesson in sequential curriculum order.
+      const savedLocalLesson =
+        typeof window !== "undefined"
+          ? localStorage.getItem(`ksai_last_lesson_${userEmail}_c_${currentChapter.id}`)
+          : null;
+      const candidateLastLesson = data.lastStudiedLesson || savedLocalLesson;
+      const candidateUnfinished =
+        candidateLastLesson && lessons.includes(candidateLastLesson) && !mastered.includes(candidateLastLesson)
+          ? candidateLastLesson
+          : null;
       const firstUncompleted = lessons.find(
         (l) => progressMap[l]?.status !== "MASTERED" && progressMap[l]?.status !== "PRACTICED"
       );
-      const resumeLesson = firstUncompleted || lessons[lessons.length - 1] || lessons[0];
+      const resumeLesson = candidateUnfinished || firstUncompleted || lessons[lessons.length - 1] || lessons[0];
 
       if (resumeLesson && lessons.includes(resumeLesson)) {
         setCurrentLesson(resumeLesson);

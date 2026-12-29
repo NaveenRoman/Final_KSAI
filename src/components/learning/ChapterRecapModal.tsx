@@ -62,6 +62,7 @@ export function ChapterRecapModal({
   const [evaluating, setEvaluating] = useState(false);
   const [aiFeedback, setAiFeedback] = useState("");
   const [evalResult, setEvalResult] = useState<"CORRECT" | "PARTIAL" | "INCORRECT" | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [isAnswered, setIsAnswered] = useState(false);
   const [completionSuccess, setCompletionSuccess] = useState(false);
 
@@ -138,7 +139,12 @@ export function ChapterRecapModal({
               }
               if (r.aiFeedback) {
                 setAiFeedback(r.aiFeedback);
-                setEvalResult("CORRECT");
+                const savedVerdict =
+                  r.evalResult === "INCORRECT" || r.evalResult === "PARTIAL" || r.evalResult === "CORRECT"
+                    ? r.evalResult
+                    : "CORRECT";
+                setEvalResult(savedVerdict);
+                setIsAnswered(true);
               }
             }
           }
@@ -203,16 +209,23 @@ export function ChapterRecapModal({
   const handleEvaluateAnswer = async () => {
     if (!studentAnswer.trim() || evaluating) return;
     setEvaluating(true);
+    setEvalError(null);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
 
     try {
       const response = await fetch("/api/teach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           course: langLabel,
           chapter: displayTitle,
           topic: `Chapter ${chapterOrder} Recap Checkpoint`,
           content: summary,
+          askedQuestion: activeQuestion,
+          studentAnswer: studentAnswer.trim(),
           question: `Evaluate this student's chapter understanding answer:
 QUESTION: ${activeQuestion}
 STUDENT ANSWER: ${studentAnswer}
@@ -226,18 +239,40 @@ Provide:
         }),
       });
 
-      const data = await response.json();
-      const feedback =
-        data.data?.response ||
-        data.response ||
-        "Great response! That demonstrates genuine chapter comprehension.";
+      if (!response.ok) {
+        throw new Error(`Evaluation service returned ${response.status}`);
+      }
 
+      const data = await response.json();
+      const rawResponse = data?.data?.response ?? data?.response ?? "";
+      let feedback = "";
       let res: "CORRECT" | "PARTIAL" | "INCORRECT" = "CORRECT";
-      const lower = feedback.toLowerCase();
-      if (lower.includes("incorrect") || lower.includes("not quite") || lower.includes("❌")) {
-        res = "INCORRECT";
-      } else if (lower.includes("partial") || lower.includes("almost") || lower.includes("🟡")) {
-        res = "PARTIAL";
+
+      if (typeof rawResponse === "string" && rawResponse.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(rawResponse);
+          feedback = parsed.feedback || parsed.explanation || parsed.appreciation || "";
+          if (parsed.result === "INCORRECT" || parsed.result === "PARTIAL" || parsed.result === "CORRECT") {
+            res = parsed.result;
+          }
+        } catch {
+          feedback = rawResponse;
+        }
+      } else {
+        feedback = typeof rawResponse === "string" ? rawResponse : "";
+      }
+
+      if (!feedback.trim()) {
+        throw new Error("Empty evaluation response received.");
+      }
+
+      if (!(typeof rawResponse === "string" && rawResponse.trim().startsWith("{"))) {
+        const lower = feedback.toLowerCase();
+        if (lower.includes("incorrect") || lower.includes("not quite") || lower.includes("❌")) {
+          res = "INCORRECT";
+        } else if (lower.includes("partial") || lower.includes("almost") || lower.includes("🟡")) {
+          res = "PARTIAL";
+        }
       }
 
       setEvalResult(res);
@@ -245,12 +280,16 @@ Provide:
       setIsAnswered(true);
 
       speakText(feedback);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("AI chapter evaluation error:", err);
-      setEvalResult("CORRECT");
-      setAiFeedback("Your response demonstrates comprehension of the chapter's core concepts.");
-      setIsAnswered(true);
+      const isTimeout = err?.name === "AbortError";
+      setEvalError(
+        isTimeout
+          ? "Evaluation timed out. Please retry — your answer is preserved."
+          : "Could not evaluate your answer right now. Please try again."
+      );
     } finally {
+      clearTimeout(timeoutId);
       setEvaluating(false);
     }
   };
@@ -258,6 +297,7 @@ Provide:
   const handleCompleteChapterRecap = async () => {
     if (saving) return;
     setSaving(true);
+    setEvalError(null);
 
     try {
       const resolvedCourseId = courseId || langKey;
@@ -277,24 +317,23 @@ Provide:
           revisionPoints,
           studentAnswer: studentAnswer.trim() || "Completed comprehensive chapter recap review.",
           aiFeedback: aiFeedback || "Demonstrated chapter comprehension.",
+          evalResult: evalResult || null,
           understandingDecision: "READY_FOR_QUIZ",
         }),
       });
 
       const data = await res.json();
-      if (res.ok && data.success) {
+      if (res.ok && data?.success) {
         setSaved(true);
         setCompletionSuccess(true);
         onRecapCompleted?.({ isCompleted: Boolean(data.chapterCompleted) });
       } else {
         console.warn("Recap completion response issue:", data);
-        setSaved(true);
-        setCompletionSuccess(true);
-        onRecapCompleted?.({ isCompleted: true });
+        setEvalError(data?.error || "Failed to save chapter recap. Please try again.");
       }
     } catch (err) {
       console.error("Failed to complete chapter recap:", err);
-      alert("Notice: Could not contact server. Please try again.");
+      setEvalError("Could not contact server to save recap. Please try again.");
     } finally {
       setSaving(false);
     }
@@ -441,11 +480,16 @@ Provide:
                       ) : (
                         <>
                           <HelpCircle size={14} />
-                          <span>Check Answer with AI Teacher</span>
+                          <span>{evalError ? "Retry Evaluation" : "Check Answer with AI Teacher"}</span>
                         </>
                       )}
                     </button>
                   </div>
+                  {evalError && (
+                    <div role="alert" className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-xs font-medium">
+                      {evalError}
+                    </div>
+                  )}
                 </div>
 
                 {/* Evaluation Feedback */}

@@ -56,6 +56,7 @@ export function QuickRecapModal({
   const [evaluating, setEvaluating] = useState(false);
   const [aiFeedback, setAiFeedback] = useState("");
   const [evalResult, setEvalResult] = useState<"CORRECT" | "PARTIAL" | "INCORRECT" | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [step, setStep] = useState<"QUESTION" | "ANSWERED">("QUESTION");
 
   // Speech input & voice
@@ -109,6 +110,7 @@ export function QuickRecapModal({
       setStudentAnswer("");
       setAiFeedback("");
       setEvalResult(null);
+      setEvalError(null);
 
       speakText(`Welcome back! You were learning ${activeTopic}. Let's do a quick recap. ${q}`);
     };
@@ -172,16 +174,23 @@ export function QuickRecapModal({
   const handleCheckAnswer = async () => {
     if (!studentAnswer.trim() || evaluating) return;
     setEvaluating(true);
+    setEvalError(null);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
 
     try {
       const response = await fetch("/api/teach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           course: langLabel,
           chapter: `Chapter ${chapterOrder}`,
           topic: resolvedTopic,
           content: `${recap.whatWeLearned}\n${recap.keyConcept}\n${recap.importantSyntaxOrRule}`,
+          askedQuestion: question,
+          studentAnswer: studentAnswer.trim(),
           question: `Evaluate this student resume checkpoint answer:
 QUESTION: ${question}
 STUDENT ANSWER: ${studentAnswer}
@@ -195,15 +204,40 @@ Provide:
         }),
       });
 
-      const data = await response.json();
-      const feedback = data.data?.response || data.response || "Good answer! That captures the concept.";
+      if (!response.ok) {
+        throw new Error(`Evaluation service returned ${response.status}`);
+      }
 
+      const data = await response.json();
+      const rawResponse = data?.data?.response ?? data?.response ?? "";
+      let feedback = "";
       let res: "CORRECT" | "PARTIAL" | "INCORRECT" = "CORRECT";
-      const lower = feedback.toLowerCase();
-      if (lower.includes("incorrect") || lower.includes("not quite") || lower.includes("❌")) {
-        res = "INCORRECT";
-      } else if (lower.includes("partial") || lower.includes("almost") || lower.includes("🟡")) {
-        res = "PARTIAL";
+
+      if (typeof rawResponse === "string" && rawResponse.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(rawResponse);
+          feedback = parsed.feedback || parsed.explanation || parsed.appreciation || "";
+          if (parsed.result === "INCORRECT" || parsed.result === "PARTIAL" || parsed.result === "CORRECT") {
+            res = parsed.result;
+          }
+        } catch {
+          feedback = rawResponse;
+        }
+      } else {
+        feedback = typeof rawResponse === "string" ? rawResponse : "";
+      }
+
+      if (!feedback.trim()) {
+        throw new Error("Empty evaluation response received.");
+      }
+
+      if (!(typeof rawResponse === "string" && rawResponse.trim().startsWith("{"))) {
+        const lower = feedback.toLowerCase();
+        if (lower.includes("incorrect") || lower.includes("not quite") || lower.includes("❌")) {
+          res = "INCORRECT";
+        } else if (lower.includes("partial") || lower.includes("almost") || lower.includes("🟡")) {
+          res = "PARTIAL";
+        }
       }
 
       setEvalResult(res);
@@ -211,14 +245,16 @@ Provide:
       setStep("ANSWERED");
 
       speakText(`${feedback}. Have you understood this topic clearly?`);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("AI evaluation notice:", err);
-      const fallbackFeedback = "Your response demonstrates understanding of the topic.";
-      setEvalResult("CORRECT");
-      setAiFeedback(fallbackFeedback);
-      setStep("ANSWERED");
-      speakText(fallbackFeedback);
+      const isTimeout = err?.name === "AbortError";
+      setEvalError(
+        isTimeout
+          ? "Evaluation timed out. Please retry — your answer is preserved."
+          : "Could not evaluate your answer right now. Please try again."
+      );
     } finally {
+      clearTimeout(timeoutId);
       setEvaluating(false);
     }
   };
@@ -415,10 +451,15 @@ Provide:
                   ) : (
                     <>
                       <CheckCircle2 size={14} />
-                      <span>Check My Understanding</span>
+                      <span>{evalError ? "Retry Evaluation" : "Check My Understanding"}</span>
                     </>
                   )}
                 </button>
+                {evalError && (
+                  <div role="alert" className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-xs font-medium">
+                    {evalError}
+                  </div>
+                )}
               </div>
             )}
 

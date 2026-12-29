@@ -333,6 +333,29 @@ export async function POST(
       },
     });
 
+    // Synchronize an in-progress ChapterProgress record so dashboard stats stay in sync with Open Lessons
+    try {
+      await prisma.chapterProgress.upsert({
+        where: {
+          userId_chapterId: {
+            userId: user.id,
+            chapterId: chapter.id,
+          },
+        },
+        update: {
+          updatedAt: new Date(),
+        },
+        create: {
+          userId: user.id,
+          chapterId: chapter.id,
+          isCompleted: false,
+          quizScore: 0,
+        },
+      });
+    } catch (syncErr) {
+      console.warn("ChapterProgress sync notice in lesson-progress POST:", syncErr);
+    }
+
     // Authoritative progression calculation after update
     const authoritative = await getAuthoritativeProgression(
       user.id,
@@ -343,6 +366,7 @@ export async function POST(
     return NextResponse.json({
       success: true,
       progress,
+      lastStudiedLesson: lesson,
       authoritativeProgression: authoritative,
     });
   } catch (error) {

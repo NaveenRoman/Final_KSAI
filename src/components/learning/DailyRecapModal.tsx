@@ -37,6 +37,7 @@ export function DailyRecapModal({
   const [evaluating, setEvaluating] = useState(false);
   const [aiFeedback, setAiFeedback] = useState("");
   const [evalResult, setEvalResult] = useState<"CORRECT" | "PARTIAL" | "INCORRECT" | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [step, setStep] = useState<"QUESTION" | "ANSWERED">("QUESTION");
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -135,16 +136,23 @@ export function DailyRecapModal({
   const handleCheckAnswer = async () => {
     if (!studentAnswer.trim() || evaluating) return;
     setEvaluating(true);
+    setEvalError(null);
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000);
 
     try {
       const response = await fetch("/api/teach", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           course: langLabel,
           chapter: "Daily Learning Review",
           topic: recapData?.topics?.join(", ") || "Daily Topics",
           content: recapData?.summary || "",
+          askedQuestion: currentQuestion,
+          studentAnswer: studentAnswer.trim(),
           question: `Evaluate this student's daily review answer:
 QUESTION: ${currentQuestion}
 STUDENT ANSWER: ${studentAnswer}
@@ -158,15 +166,40 @@ Provide:
         }),
       });
 
-      const data = await response.json();
-      const feedback = data.data?.response || data.response || "Great summary of today's learning!";
+      if (!response.ok) {
+        throw new Error(`Evaluation service returned ${response.status}`);
+      }
 
+      const data = await response.json();
+      const rawResponse = data?.data?.response ?? data?.response ?? "";
+      let feedback = "";
       let res: "CORRECT" | "PARTIAL" | "INCORRECT" = "CORRECT";
-      const lower = feedback.toLowerCase();
-      if (lower.includes("incorrect") || lower.includes("not quite") || lower.includes("❌")) {
-        res = "INCORRECT";
-      } else if (lower.includes("partial") || lower.includes("almost") || lower.includes("🟡")) {
-        res = "PARTIAL";
+
+      if (typeof rawResponse === "string" && rawResponse.trim().startsWith("{")) {
+        try {
+          const parsed = JSON.parse(rawResponse);
+          feedback = parsed.feedback || parsed.explanation || parsed.appreciation || "";
+          if (parsed.result === "INCORRECT" || parsed.result === "PARTIAL" || parsed.result === "CORRECT") {
+            res = parsed.result;
+          }
+        } catch {
+          feedback = rawResponse;
+        }
+      } else {
+        feedback = typeof rawResponse === "string" ? rawResponse : "";
+      }
+
+      if (!feedback.trim()) {
+        throw new Error("Empty evaluation response received.");
+      }
+
+      if (!(typeof rawResponse === "string" && rawResponse.trim().startsWith("{"))) {
+        const lower = feedback.toLowerCase();
+        if (lower.includes("incorrect") || lower.includes("not quite") || lower.includes("❌")) {
+          res = "INCORRECT";
+        } else if (lower.includes("partial") || lower.includes("almost") || lower.includes("🟡")) {
+          res = "PARTIAL";
+        }
       }
 
       setEvalResult(res);
@@ -174,12 +207,16 @@ Provide:
       setStep("ANSWERED");
 
       speakText(`${feedback}. Have you understood today's topics clearly?`);
-    } catch (err) {
+    } catch (err: any) {
       console.warn("AI daily evaluation error:", err);
-      setEvalResult("CORRECT");
-      setAiFeedback("Your response reflects active engagement with today's material.");
-      setStep("ANSWERED");
+      const isTimeout = err?.name === "AbortError";
+      setEvalError(
+        isTimeout
+          ? "Evaluation timed out. Please retry — your answer is preserved."
+          : "Could not evaluate your answer right now. Please try again."
+      );
     } finally {
+      clearTimeout(timeoutId);
       setEvaluating(false);
     }
   };
@@ -358,10 +395,15 @@ Provide:
                       ) : (
                         <>
                           <CheckCircle2 size={14} />
-                          <span>Submit Answer for AI Review</span>
+                          <span>{evalError ? "Retry Evaluation" : "Submit Answer for AI Review"}</span>
                         </>
                       )}
                     </button>
+                    {evalError && (
+                      <div role="alert" className="p-3 rounded-xl bg-red-950/40 border border-red-500/40 text-red-200 text-xs font-medium">
+                        {evalError}
+                      </div>
+                    )}
                   </div>
                 ) : (
                   <div className="space-y-3 animate-in fade-in">

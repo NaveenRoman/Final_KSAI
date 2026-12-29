@@ -100,6 +100,27 @@ export async function GET(request: NextRequest) {
     }
 
     if (existing) {
+      let savedMeta: Record<string, any> | null = null;
+      try {
+        const recapNote = await db.learningNote.findFirst({
+          where: {
+            userId: user.id,
+            chapterId,
+            type: "CHAPTER_RECAP",
+          },
+          orderBy: { createdAt: "desc" },
+          select: { metadata: true },
+        });
+        if (recapNote?.metadata) {
+          savedMeta =
+            typeof recapNote.metadata === "string"
+              ? JSON.parse(recapNote.metadata)
+              : recapNote.metadata;
+        }
+      } catch {
+        savedMeta = null;
+      }
+
       return NextResponse.json({
         success: true,
         recap: {
@@ -117,6 +138,10 @@ export async function GET(request: NextRequest) {
           revisionPoints: existing.revisionPoints
             ? JSON.parse(existing.revisionPoints)
             : [],
+          studentAnswer: savedMeta?.studentAnswer || null,
+          aiFeedback: savedMeta?.aiFeedback || null,
+          evalResult: savedMeta?.evalResult || null,
+          understandingDecision: savedMeta?.understandingDecision || null,
         },
         chapterAnalysis,
       });
@@ -445,6 +470,7 @@ export async function POST(request: NextRequest) {
         revisionPoints,
         studentAnswer: body.studentAnswer,
         aiFeedback: body.aiFeedback,
+        evalResult: body.evalResult || null,
         understandingDecision: body.understandingDecision || "START_NEXT_CHAPTER",
       },
       saveEvent: true,
@@ -452,6 +478,7 @@ export async function POST(request: NextRequest) {
 
     // Authoritatively synchronize ChapterRecap completion and re-evaluate unlock gates
     let isCompleted = false;
+    let gateSyncError: string | null = null;
     try {
       const { recordChapterRecapCompletion, checkChapterCompletion } = await import(
         "@/lib/adaptive/unlock-service"
@@ -471,12 +498,14 @@ export async function POST(request: NextRequest) {
       isCompleted = gateResult.isCompleted;
     } catch (gateErr) {
       console.warn("Gate evaluation sync notice in POST /api/recap/chapter:", gateErr);
+      gateSyncError = gateErr instanceof Error ? gateErr.message : "Failed to synchronize chapter completion gate.";
     }
 
     return NextResponse.json({
       success: true,
       recap,
       chapterCompleted: isCompleted,
+      ...(gateSyncError ? { gateSyncError } : {}),
     });
   } catch (error) {
     console.error("POST /api/recap/chapter error:", error);

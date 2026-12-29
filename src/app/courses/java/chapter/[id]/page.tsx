@@ -945,7 +945,18 @@ const loadLessonProgress = async () => {
     );
 
     const lessons = getLessons();
-    const resumeLesson = getFirstUncompletedLesson(lessons, mastered);
+    if (lessons.length === 0) return;
+
+    const savedLocalLesson =
+      typeof window !== "undefined"
+        ? localStorage.getItem(`ksai_last_lesson_${userEmail}_java_${currentChapter.id}`)
+        : null;
+    const candidateLastLesson = data.lastStudiedLesson || savedLocalLesson;
+    const candidateUnfinished =
+      candidateLastLesson && lessons.includes(candidateLastLesson) && !mastered.includes(candidateLastLesson)
+        ? candidateLastLesson
+        : null;
+    const resumeLesson = candidateUnfinished || getFirstUncompletedLesson(lessons, mastered) || lessons[lessons.length - 1] || lessons[0];
 
     if (resumeLesson && lessons.includes(resumeLesson)) {
       setCurrentLesson(resumeLesson);

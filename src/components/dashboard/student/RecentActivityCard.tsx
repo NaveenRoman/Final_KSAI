@@ -41,7 +41,7 @@ export function RecentActivityCard({ dailyRecap, heatmap }: RecentActivityCardPr
             Recent Learning Activity
           </h2>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
-            {totalSubmissions} recorded {totalSubmissions === 1 ? "activity" : "activities"} over the past 12 weeks
+            {totalSubmissions} logged {totalSubmissions === 1 ? "action" : "actions"} (past 12 weeks: chapters, quizzes, challenges, editor &amp; AI chat)
           </p>
         </div>
         <button
@@ -61,7 +61,7 @@ export function RecentActivityCard({ dailyRecap, heatmap }: RecentActivityCardPr
             <p className="text-sm font-medium text-[var(--text-primary)]">
               {dailyRecap.summary}
             </p>
-            <span className="text-xs text-[var(--text-muted)]">Today</span>
+            <span className="text-xs text-[var(--text-muted)]">Today (Learning Events)</span>
           </div>
 
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-xs text-[var(--text-secondary)]">

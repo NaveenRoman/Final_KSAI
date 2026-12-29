@@ -1080,9 +1080,19 @@ const loadLessonProgress = async () => {
     const lessons = getLessons();
     if (lessons.length === 0) return;
 
-    // Sequential curriculum order: Resume at the first uncompleted lesson in the chapter
+    // Resume from the student's last saved unfinished lesson (DB first, then user-scoped localStorage),
+    // falling back to the first uncompleted lesson in sequential curriculum order.
+    const savedLocalLesson =
+      typeof window !== "undefined"
+        ? localStorage.getItem(`ksai_last_lesson_${userEmail}_python_${currentChapter.id}`)
+        : null;
+    const candidateLastLesson = data.lastStudiedLesson || savedLocalLesson;
+    const candidateUnfinished =
+      candidateLastLesson && lessons.includes(candidateLastLesson) && !mastered.includes(candidateLastLesson)
+        ? candidateLastLesson
+        : null;
     const firstUncompleted = getFirstUncompletedLesson(lessons, mastered);
-    const resumeLesson = firstUncompleted || lessons[lessons.length - 1] || lessons[0];
+    const resumeLesson = candidateUnfinished || firstUncompleted || lessons[lessons.length - 1] || lessons[0];
 
     if (resumeLesson && lessons.includes(resumeLesson)) {
       setCurrentLesson(resumeLesson);

@@ -177,7 +177,8 @@ export async function GET() {
     const completedProgresses = allUserProgresses.filter(
       p => p.isCompleted && enrolledChapterIds.has(p.chapterId)
     );
-    const completedChaptersCount = completedProgresses.length;
+    const uniqueCompletedChapterIds = new Set(completedProgresses.map(p => p.chapterId));
+    const completedChaptersCount = uniqueCompletedChapterIds.size;
     const chaptersPercentage = totalChaptersCount > 0
       ? Math.round((completedChaptersCount / totalChaptersCount) * 100)
       : 0;
@@ -250,8 +251,13 @@ export async function GET() {
       });
     }
 
-    // F. Learning Progress Donut Data
-    const inProgressChaptersCount = allUserProgresses.filter(p => !p.isCompleted).length;
+    // F. Learning Progress Donut Data (strictly scoped to enrolled chapters to match completedChaptersCount)
+    const uniqueInProgressChapterIds = new Set(
+      allUserProgresses
+        .filter(p => !p.isCompleted && enrolledChapterIds.has(p.chapterId) && !uniqueCompletedChapterIds.has(p.chapterId))
+        .map(p => p.chapterId)
+    );
+    const inProgressChaptersCount = uniqueInProgressChapterIds.size;
     const remainingChaptersCount = Math.max(0, totalChaptersCount - completedChaptersCount - inProgressChaptersCount);
 
     const overallProgressPercent = totalChaptersCount > 0
@@ -285,9 +291,35 @@ export async function GET() {
       }
     }
 
+    // Helper for consistent local YYYY-MM-DD bucketing (matches startOfDay / mondayDate local boundaries)
+    const toLocalDateKey = (input: Date | string): string => {
+      const dt = new Date(input);
+      const y = dt.getFullYear();
+      const m = String(dt.getMonth() + 1).padStart(2, "0");
+      const d = String(dt.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    };
+
     // Filter this week's activities in memory from the preloaded activityLogs
     const thisWeeksActivities = activityLogs.filter(a => new Date(a.createdAt) >= mondayDate);
-    const chaptersCompletedThisWeek = thisWeeksActivities.filter(a => a.actionType === "CHAPTER_COMPLETE").length;
+    const completedChapterTitlesThisWeek = new Set<string>();
+    let unnamedCompletedCountThisWeek = 0;
+    for (const act of thisWeeksActivities) {
+      if (act.actionType === "CHAPTER_COMPLETE") {
+        try {
+          const meta = act.metadata ? JSON.parse(act.metadata) : null;
+          const key = meta?.chapterId || meta?.chapterTitle;
+          if (key) {
+            completedChapterTitlesThisWeek.add(String(key));
+          } else {
+            unnamedCompletedCountThisWeek += 1;
+          }
+        } catch {
+          unnamedCompletedCountThisWeek += 1;
+        }
+      }
+    }
+    const chaptersCompletedThisWeek = completedChapterTitlesThisWeek.size + unnamedCompletedCountThisWeek;
 
     let quizQuestionsSolvedThisWeek = 0;
     for (const act of thisWeeksActivities) {
@@ -331,7 +363,7 @@ export async function GET() {
     const editorActivityCounts: { [dateStr: string]: number } = {};
     for (const log of activityLogs) {
       if (targetActionTypes.has(log.actionType)) {
-        const dateStr = new Date(log.createdAt).toISOString().split("T")[0];
+        const dateStr = toLocalDateKey(log.createdAt);
         editorActivityCounts[dateStr] = (editorActivityCounts[dateStr] || 0) + 1;
       }
     }
@@ -342,7 +374,7 @@ export async function GET() {
       for (let d = 0; d < 7; d++) {
         const targetDate = new Date(startOfGrid);
         targetDate.setDate(targetDate.getDate() + (w * 7) + d);
-        const dateStr = targetDate.toISOString().split("T")[0];
+        const dateStr = toLocalDateKey(targetDate);
         const count = editorActivityCounts[dateStr] || 0;
 
         let intensity = 0;
@@ -508,7 +540,7 @@ export async function GET() {
     );
 
     const dailyRecap = {
-      date: startOfDay.toISOString().split("T")[0],
+      date: toLocalDateKey(startOfDay),
       events: dailyEventCounts,
       topicsStudied,
       topicsCount: topicsStudied.length,
