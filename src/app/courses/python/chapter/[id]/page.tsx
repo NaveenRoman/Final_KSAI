@@ -3,8 +3,10 @@
 import React, {
   useState,
   useEffect,
+  useMemo,
   useRef
 } from "react";
+import dynamic from "next/dynamic";
 import LiveTeacher, {
   LiveTeacherHandle,
 } from "@/components/learning/LiveTeacher";
@@ -43,10 +45,22 @@ import {
   Zap,
   Calendar,
 } from "lucide-react";
-import { QuickRecapModal } from "@/components/learning/QuickRecapModal";
-import { ChapterRecapModal } from "@/components/learning/ChapterRecapModal";
-import { VisionAttachment } from "@/components/learning/VisionAttachment";
-import { DailyRecapModal } from "@/components/learning/DailyRecapModal";
+const QuickRecapModal = dynamic(
+  () => import("@/components/learning/QuickRecapModal").then((m) => m.QuickRecapModal),
+  { ssr: false }
+);
+const ChapterRecapModal = dynamic(
+  () => import("@/components/learning/ChapterRecapModal").then((m) => m.ChapterRecapModal),
+  { ssr: false }
+);
+const VisionAttachment = dynamic(
+  () => import("@/components/learning/VisionAttachment").then((m) => m.VisionAttachment),
+  { ssr: false }
+);
+const DailyRecapModal = dynamic(
+  () => import("@/components/learning/DailyRecapModal").then((m) => m.DailyRecapModal),
+  { ssr: false }
+);
 import { CourseSwitcher } from "@/components/courses/CourseSwitcher";
 import { CheckpointEvaluation, parseCheckpointEvaluation } from "@/types/teaching-types";
 import { ChapterLearningAnalysis } from "@/lib/adaptive/types";
@@ -296,6 +310,10 @@ export default function PythonChapterPage() {
     estimatedTime: string;
     difficulty: string;
   } | null>(null);
+  const renderedChapterMarkdown = useMemo(
+    () => (currentChapter?.content ? renderMarkdown(currentChapter.content) : null),
+    [currentChapter?.content]
+  );
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
   const [progresses, setProgresses] = useState<ProgressItem[]>([]);
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
@@ -2849,7 +2867,7 @@ const startMentorListening = () => {
   ref={lessonContentRef}
   className="prose prose-slate max-w-none text-slate-700 leading-relaxed text-sm"
 >
-  {renderMarkdown(currentChapter.content)}
+  {renderedChapterMarkdown}
 </article>
 
                   {/* Chapter Completion Gates & Actions */}
@@ -2991,6 +3009,7 @@ const startMentorListening = () => {
       </div>
 
       {/* Interactive Quick Recap Modal (Resume Checkpoint) */}
+      {quickRecapOpen && (
       <QuickRecapModal
         isOpen={quickRecapOpen}
         onClose={() => setQuickRecapOpen(false)}
@@ -3015,8 +3034,10 @@ const startMentorListening = () => {
         }}
         onSavedToNotes={() => {}}
       />
+      )}
 
       {/* Interactive Daily Recap Modal (Today's Learning Review) */}
+      {dailyRecapOpen && (
       <DailyRecapModal
         isOpen={dailyRecapOpen}
         onClose={() => setDailyRecapOpen(false)}
@@ -3031,8 +3052,10 @@ const startMentorListening = () => {
           }
         }}
       />
+      )}
 
       {/* Chapter Recap Modal */}
+      {chapterRecapOpen && (
       <ChapterRecapModal
         isOpen={chapterRecapOpen}
         onClose={() => setChapterRecapOpen(false)}
@@ -3050,6 +3073,7 @@ const startMentorListening = () => {
           }
         }}
       />
+      )}
     </div>
   );
 }

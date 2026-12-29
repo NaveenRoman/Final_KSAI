@@ -3,8 +3,10 @@
 import React, {
   useState,
   useEffect,
+  useMemo,
   useRef
 } from "react";
+import dynamic from "next/dynamic";
 import LiveTeacher, {
   LiveTeacherHandle,
 } from "@/components/learning/LiveTeacher";
@@ -45,7 +47,10 @@ import {
 import { ChapterLearningAnalysis } from "@/lib/adaptive/types";
 import { LockedChapterCard } from "@/components/learning/LockedChapterCard";
 import { CourseSwitcher } from "@/components/courses/CourseSwitcher";
-import { ChapterRecapModal } from "@/components/learning/ChapterRecapModal";
+const ChapterRecapModal = dynamic(
+  () => import("@/components/learning/ChapterRecapModal").then((m) => m.ChapterRecapModal),
+  { ssr: false }
+);
 
 interface ChapterItem {
   id: string;
@@ -175,6 +180,10 @@ export default function JavaChapterPage() {
     estimatedTime: string;
     difficulty: string;
   } | null>(null);
+  const renderedChapterMarkdown = useMemo(
+    () => (currentChapter?.content ? renderMarkdown(currentChapter.content) : null),
+    [currentChapter?.content]
+  );
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
   const [progresses, setProgresses] = useState<ProgressItem[]>([]);
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
@@ -2720,7 +2729,7 @@ userEmail={userEmail}
   ref={lessonContentRef}
   className="prose prose-slate max-w-none text-slate-700 leading-relaxed text-sm"
 >
-  {renderMarkdown(currentChapter.content)}
+  {renderedChapterMarkdown}
 </article>
 
                   {/* Chapter Completion Gates & Actions */}
@@ -2863,6 +2872,7 @@ userEmail={userEmail}
       </div>
 
       {/* Chapter Recap Modal */}
+      {chapterRecapOpen && (
       <ChapterRecapModal
         isOpen={chapterRecapOpen}
         onClose={() => setChapterRecapOpen(false)}
@@ -2880,6 +2890,7 @@ userEmail={userEmail}
           }
         }}
       />
+      )}
     </div>
   );
 }

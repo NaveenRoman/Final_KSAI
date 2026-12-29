@@ -1,12 +1,19 @@
 "use client";
 
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
+import dynamic from "next/dynamic";
 import LiveTeacher, { LiveTeacherHandle } from "@/components/learning/LiveTeacher";
 import { useParams, useRouter } from "next/navigation";
 import { useSession } from "@/lib/auth-client";
 import { renderMarkdown } from "@/lib/markdown";
-import { QuickRecapModal } from "@/components/learning/QuickRecapModal";
-import { VisionAttachment } from "@/components/learning/VisionAttachment";
+const QuickRecapModal = dynamic(
+  () => import("@/components/learning/QuickRecapModal").then((m) => m.QuickRecapModal),
+  { ssr: false }
+);
+const VisionAttachment = dynamic(
+  () => import("@/components/learning/VisionAttachment").then((m) => m.VisionAttachment),
+  { ssr: false }
+);
 import { CourseSwitcher } from "@/components/courses/CourseSwitcher";
 import { CheckpointEvaluation, parseCheckpointEvaluation } from "@/types/teaching-types";
 import {
@@ -39,7 +46,10 @@ import {
 } from "lucide-react";
 import { ChapterLearningAnalysis } from "@/lib/adaptive/types";
 import { LockedChapterCard } from "@/components/learning/LockedChapterCard";
-import { ChapterRecapModal } from "@/components/learning/ChapterRecapModal";
+const ChapterRecapModal = dynamic(
+  () => import("@/components/learning/ChapterRecapModal").then((m) => m.ChapterRecapModal),
+  { ssr: false }
+);
 
 interface ChapterItem {
   id: string;
@@ -160,6 +170,11 @@ export default function CChapterPage() {
     estimatedTime: string;
     difficulty: string;
   } | null>(null);
+  const renderedChapterMarkdown = useMemo(
+    () => (currentChapter?.content ? renderMarkdown(currentChapter.content) : null),
+    [currentChapter?.content]
+  );
+  const lastProgressFetchKeyRef = useRef<string>("");
   const [chapters, setChapters] = useState<ChapterItem[]>([]);
   const [progresses, setProgresses] = useState<ProgressItem[]>([]);
   const [quizQuestions, setQuizQuestions] = useState<QuizQuestion[]>([]);
@@ -947,6 +962,9 @@ ${getLessons()
 
   useEffect(() => {
     if (currentChapter?.id && userEmail) {
+      const fetchKey = `${currentChapter.id}::${userEmail}`;
+      if (lastProgressFetchKeyRef.current === fetchKey) return;
+      lastProgressFetchKeyRef.current = fetchKey;
       loadLessonProgress();
     }
   }, [currentChapter?.id, userEmail]);
@@ -2122,7 +2140,7 @@ ${getLessons()
                     ref={lessonContentRef}
                     className="prose prose-slate max-w-none text-slate-700 leading-relaxed text-sm"
                   >
-                    {renderMarkdown(currentChapter.content)}
+                    {renderedChapterMarkdown}
                   </article>
 
                   {/* Chapter Completion Gates & Actions */}
@@ -2261,6 +2279,7 @@ ${getLessons()
       </div>
 
       {/* Interactive Quick Recap Modal (Resume Checkpoint) */}
+      {quickRecapOpen && (
       <QuickRecapModal
         isOpen={quickRecapOpen}
         onClose={() => setQuickRecapOpen(false)}
@@ -2285,8 +2304,10 @@ ${getLessons()
         }}
         onSavedToNotes={() => {}}
       />
+      )}
 
       {/* Chapter Recap Modal */}
+      {chapterRecapOpen && (
       <ChapterRecapModal
         isOpen={chapterRecapOpen}
         onClose={() => setChapterRecapOpen(false)}
@@ -2304,6 +2325,7 @@ ${getLessons()
           }
         }}
       />
+      )}
     </div>
   );
 }
