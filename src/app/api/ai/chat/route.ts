@@ -7,6 +7,34 @@ import { findTrainedAnswer } from "@/lib/copilot-knowledge-base";
 import { callGeminiWithResilience } from "@/lib/ai/gemini-client";
 import { normalizeHistory, formatHistoryForPrompt } from "@/lib/ai/teaching-prompt";
 
+function isProgrammingQuestion(question: string): boolean {
+  const q = question.toLowerCase();
+  return (
+    /\b(c\+\+|cpp|python|java|javascript|typescript|sql|html|css|rust|golang)\b/.test(q) ||
+    /\b(ownership|unique_ptr|shared_ptr|weak_ptr|smart\s+pointer|pointer|reference|destructor|constructor|virtual|inheritance|polymorphism|encapsulation|abstraction|override|template|stl|iterator|enumerate|lambda|decorator|closure|async|await|promise|thread|mutex|deadlock|race\s+condition|concurrent|exception|indexerror|nullpointer|segfault|dangling|memory\s+leak|stack|heap|malloc|free|new|delete|struct|class|method|function|variable|array|list|tuple|dict|hashmap|vector|set|queue|loop|recursion|algorithm|complexity|big\s*o|syntax|compile|compiler|runtime|debug|refactor|bug|error|code|program|script|learning\s+rate|object\s+creator|factory\s+creator|default\s+argument)\b/.test(q) ||
+    /(std::|->|::|\(\)|\{\}|;\s*$|\[\w+\]|#include|def\s+\w+|public\s+class|System\.out|printf|scanf|console\.log)/.test(question)
+  );
+}
+
+function isExplicitPlatformQuery(question: string): boolean {
+  const q = question.toLowerCase();
+  return /\b(price|prices|pricing|subscription|fee|fees|course\s+(cost|features|catalog|recommendation|bundle)|how\s+much\s+(is|are|does)|founder|ceo|certificate|skill\s+passport|resume\s+builder|mock\s+interview|platform\s+features)\b/.test(q);
+}
+
+function shouldCheckKnowledgeBase(question: string, code: string): boolean {
+  if (code.trim().length > 0) return false;
+  if (isExplicitPlatformQuery(question)) return true;
+  if (isProgrammingQuestion(question)) return false;
+  return true;
+}
+
+function sanitizeKbResponse(text: string): string {
+  return text
+    .replace(/\s*\(KASI System Admin\)/gi, "")
+    .replace(/\s*\(`?admin@ksai\.local`?\)/gi, "")
+    .replace(/\badmin@ksai\.local\b/gi, "[internal-contact-redacted]");
+}
+
 // Contextual fallback mentor if all external models are offline
 function generateContextualFallbackResponse(
   question: string,
@@ -16,9 +44,11 @@ function generateContextualFallbackResponse(
   userName?: string | null,
   challenge?: any
 ): string {
-  // Check trained Knowledge Base first
-  const trainedAns = findTrainedAnswer(question, userName);
-  if (trainedAns) return trainedAns;
+  // Check trained Knowledge Base first (only for non-programming platform queries without code)
+  const rawTrainedAns = shouldCheckKnowledgeBase(question, code)
+    ? findTrainedAnswer(question, userName)
+    : null;
+  if (rawTrainedAns) return sanitizeKbResponse(rawTrainedAns);
 
   const qLower = question.toLowerCase().trim();
   const codeLines = code.split(/\r?\n/);
@@ -58,9 +88,9 @@ function generateContextualFallbackResponse(
     }
   }
 
-  // 3. Check for errors / debugging
+  // 3. Honest offline fallback for error/debugging queries (never emit unrelated syntax checklists)
   if (qLower.includes("error") || qLower.includes("bug") || qLower.includes("fix") || qLower.includes("problem")) {
-    return `### 🔍 Code Inspection (${language}):\n\nReviewing your code:\n- Ensure all opening braces \`{\` and parentheses \`(\` have matching closing pairs.\n- Ensure each statement correctly terminates with the appropriate delimiter (semicolon \`;\` for Java/C/C++).\n- Verify all variable names are declared before use.`;
+    return `I'm currently unable to reach the live AI service to analyze your **${language}** error (**"${question}"**).\n\nNo automated diagnosis or code fix was substituted so you don't receive an inaccurate response. Please retry in a moment.`;
   }
 
   // 4. Check for improvements / best practices
@@ -157,9 +187,15 @@ export async function POST(request: NextRequest) {
 
     // ---------------------------------------------------------
     // Tier 0: Instant Copilot Knowledge Base (Platform / Pricing / Founder)
+    // Only run for non-programming platform queries with no code buffer so
+    // programming terms (e.g. C++ "ownership", "learning rate", "creator")
+    // never hit unrelated KB cards. Redacts internal admin identifiers.
     // ---------------------------------------------------------
-    const trainedResponse = findTrainedAnswer(question, userName);
-    if (trainedResponse) {
+    const rawTrainedResponse = shouldCheckKnowledgeBase(question, code)
+      ? findTrainedAnswer(question, userName)
+      : null;
+    if (rawTrainedResponse) {
+      const trainedResponse = sanitizeKbResponse(rawTrainedResponse);
       console.log("[AI CHAT] Answered via Copilot Knowledge Base for user:", userName || "Anonymous");
       return NextResponse.json({
         success: true,
@@ -216,9 +252,23 @@ INSTRUCTIONS:
 6. For numerical problems show given data, formula, substitution, step-by-step calculation, and final answer with units.
 7. Do not output generic greetings or unrelated boilerplate.`;
 
+    // ---------------------------------------------------------
+    // Tier 1: Chatbot-scoped Fast Gemini Routing (bounded deadline)
+    // Uses gemini-3.1-flash-lite ONLY for /api/ai/chat without altering
+    // global AI model defaults or shared provider configs.
+    // ---------------------------------------------------------
+    const CHAT_MODEL = "gemini-3.1-flash-lite";
+    const CHAT_PRIMARY_TIMEOUT_MS = 6500;
+    const CHAT_OVERALL_DEADLINE_MS = 9500;
+    const CHAT_DJANGO_MIN_BUDGET_MS = 2500;
+    const requestDeadlineMs = Date.now() + CHAT_OVERALL_DEADLINE_MS;
+
     const geminiResult = await callGeminiWithResilience({
       service: "chat",
       studentId: user?.id,
+      model: CHAT_MODEL,
+      fallbackModels: [],
+      timeoutMs: CHAT_PRIMARY_TIMEOUT_MS,
       prompt,
       temperature: 0.35,
       maxOutputTokens: 2500,
@@ -228,6 +278,8 @@ INSTRUCTIONS:
       console.log("[AI CHAT] Provider response received successfully from Gemini:", geminiResult.model);
       return NextResponse.json({
         success: true,
+        provider: "gemini",
+        model: geminiResult.model,
         data: {
           intent: "chat",
           response: geminiResult.text.trim(),
@@ -237,57 +289,75 @@ INSTRUCTIONS:
     }
 
     // ---------------------------------------------------------
-    // Tier 2: Django Backend Proxy
+    // Tier 2: Bounded Django Backend Proxy (only if budget & error allow)
+    // Skip when key/quota failed or insufficient deadline budget remains,
+    // preventing repeated sequential timeout chains.
     // ---------------------------------------------------------
-    try {
-      console.log("[AI CHAT] Trying Django backend proxy");
+    const remainingBudgetMs = requestDeadlineMs - Date.now();
+    const skipDjangoFallback =
+      remainingBudgetMs < CHAT_DJANGO_MIN_BUDGET_MS ||
+      !process.env.INTERNAL_API_SECRET ||
+      geminiResult.error === "UNAUTHORIZED_KEY" ||
+      geminiResult.status === 401 ||
+      geminiResult.status === 403 ||
+      geminiResult.status === 429;
+
+    if (!skipDjangoFallback) {
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 5000);
+      const djangoTimeoutMs = Math.min(3000, remainingBudgetMs);
+      const timeoutId = setTimeout(() => controller.abort(), djangoTimeoutMs);
+      try {
+        console.log(`[AI CHAT] Trying Django backend proxy (budget=${djangoTimeoutMs}ms)`);
 
-      const djangoChatUrl =
-        process.env.DJANGO_CHAT_URL ||
-        (process.env.DJANGO_TEACH_URL
-          ? process.env.DJANGO_TEACH_URL.replace(/\/ai\/teach\/?$/, "/ai/chat/")
-          : "http://127.0.0.1:8000/api/ai/chat/");
+        const djangoChatUrl =
+          process.env.DJANGO_CHAT_URL ||
+          (process.env.DJANGO_TEACH_URL
+            ? process.env.DJANGO_TEACH_URL.replace(/\/ai\/teach\/?$/, "/ai/chat/")
+            : "http://127.0.0.1:8000/api/ai/chat/");
 
-      const backendHeaders: Record<string, string> = { "Content-Type": "application/json" };
-      if (process.env.INTERNAL_API_SECRET) {
-        backendHeaders["X-Internal-Secret"] = process.env.INTERNAL_API_SECRET;
-      }
+        const backendHeaders: Record<string, string> = {
+          "Content-Type": "application/json",
+          "X-Internal-Secret": process.env.INTERNAL_API_SECRET as string,
+        };
 
-      const response = await fetch(djangoChatUrl, {
-        method: "POST",
-        headers: backendHeaders,
-        signal: controller.signal,
-        body: JSON.stringify({
-          language,
-          code,
-          question,
-          history,
-          learningLevel,
-          fileName,
-          challenge: challenge || undefined,
-        }),
-      });
+        const response = await fetch(djangoChatUrl, {
+          method: "POST",
+          headers: backendHeaders,
+          signal: controller.signal,
+          body: JSON.stringify({
+            language,
+            code,
+            question,
+            history,
+            learningLevel,
+            fileName,
+            challenge: challenge || undefined,
+          }),
+        });
 
-      clearTimeout(timeoutId);
-
-      if (response.ok) {
-        const data = await response.json();
-        const respText = data?.data?.response ?? data?.response ?? "";
-        if (respText) {
-          console.log("[AI CHAT] Response returned successfully from Django");
-          return NextResponse.json(data);
+        if (response.ok) {
+          const data = await response.json();
+          const respText = data?.data?.response ?? data?.response ?? "";
+          if (respText) {
+            console.log("[AI CHAT] Response returned successfully from Django");
+            return NextResponse.json(data);
+          }
         }
+      } catch (djangoError) {
+        console.warn("[AI CHAT] Django backend unreachable:", djangoError);
+      } finally {
+        clearTimeout(timeoutId);
       }
-    } catch (djangoError) {
-      console.warn("[AI CHAT] Django backend unreachable:", djangoError);
+    } else {
+      console.log(
+        `[AI CHAT] Skipping Django fallback (remainingBudgetMs=${remainingBudgetMs}, status=${geminiResult.status ?? "n/a"}, error=${geminiResult.error ?? "n/a"})`
+      );
     }
 
     // ---------------------------------------------------------
-    // Tier 3: Contextual Code Reasoner Fallback
+    // Tier 3: Honest Feature-Local Fallback
     // ---------------------------------------------------------
-    console.log("[AI CHAT] Using contextual code reasoning engine");
+    console.log("[AI CHAT] Using contextual code reasoning fallback");
     const fallbackAnswer = generateContextualFallbackResponse(
       question,
       code,
@@ -299,6 +369,7 @@ INSTRUCTIONS:
 
     return NextResponse.json({
       success: true,
+      provider: "fallback",
       data: {
         intent: "chat",
         response: fallbackAnswer,
